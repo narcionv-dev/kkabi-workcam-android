@@ -18,6 +18,7 @@
 
 ## 변경 이력
 
+- **0.1.2** (`versionCode 3`) — **연속 촬영 묶음 공유**: 촬영 직후 빠른 분류 카드가 이번 촬영 묶음(방금 연속 촬영한 사진들)을 누적해 **`연속 촬영 N장`** 배지 + 가로 스크롤 썸네일 스트립(개별 `×`로 묶음에서 빼기)으로 보여주고, **`공유(N장)`** 을 누르면 `ACTION_SEND_MULTIPLE` 로 **N장 한꺼번에** 외부 앱 공유 시트가 뜬다. `7일 보관`·`갤러리`·`즉시 삭제` 도 묶음 전체에 일괄 동작하며, 카드 우상단 `×`로 묶음을 비우고 새 묶음을 시작한다. 보관함에서 삭제·이동되어 사라진 사진은 묶음에서 자동 제외.
 - **0.1.1** (`versionCode 2`) — 보관함 `전체 삭제`(만료·상태 무관, 확인 다이얼로그 `전체 삭제(N장)`), 공유 읽기 권한 범위 축소(chooser + `ClipData` + `FLAG_GRANT_READ_URI_PERMISSION` 만 사용, 사전 `grantUriPermission` 제거), 문서·테스트 정리.
 - **0.1.0** (`versionCode 1`) — 1차 구현(카메라·7일 임시보관·갤러리 저장·다른 앱 공유).
 
@@ -28,6 +29,9 @@
 - 앱 실행 즉시 **촬영 탭**으로 진입(CameraX `Preview` + `ImageCapture`, 전·후면 전환). 첫 실행 시 `CAMERA` 권한만 요청.
 - 셔터를 여러 번 눌러 **연속 촬영** — 촬영한 사진은 곧바로 압축되어 앱 내부 보관함에 `PENDING(미분류)` 상태로 저장된다.
 - **촬영 직후 하단 빠른 분류 카드**: `즉시 삭제` / `7일 보관` / `갤러리` / `공유`. (설정에서 카드를 끄고 연속 촬영 후 한꺼번에 정리할 수도 있다.)
+  - **연속 촬영 묶음**: 셔터를 여러 번 눌러 찍으면 이번 촬영 묶음이 촬영 순서대로 누적된다. 1장일 때는 기존과 같은 미리보기, 2장 이상이면 **`연속 촬영 N장`** 배지 + 가로 스크롤 썸네일 스트립(썸네일 우상단 `×`로 그 사진만 묶음에서 빼기)을 보여준다.
+  - **`공유(N장)`** → 이번 묶음 N장을 `ACTION_SEND_MULTIPLE` 로 한꺼번에 다른 앱(카카오톡 등)에 공유. `7일 보관`·`갤러리`·`즉시 삭제` 도 묶음 전체 N장에 일괄 적용한다.
+  - 카드 우상단 `×`로 묶음을 비우면 다음 촬영부터 새 묶음으로 시작한다. 묶음 안 사진이 삭제·보관·갤러리 저장으로 정리되거나 보관함에서 사라지면 해당 ID 는 묶음에서 자동으로 빠진다.
 - **한 화면 일괄 분류**: 상단 `미분류 N장 정리` → 보관함 `미분류` 필터에서 카드를 길게 누르거나 `선택` 으로 다중 선택 → `공유` / `갤러리` / `7일 보관·+7일 연장` / `삭제`.
 - **보관함 전체 삭제**: 보관함 헤더의 `전체 삭제` → 확인 다이얼로그(`임시보관 전체 삭제`, 버튼 `전체 삭제(N장)`, `취소`) → 만료 시각·상태(`미분류`/`임시보관`/`만료됨`)와 상관없이 보관함의 모든 사진을 한 번에 삭제한다. 원본 파일·썸네일 파일·메모리 캐시·Room DB 행을 함께 정리하며, 보관함이 비어 있으면(0장) 버튼이 비활성화된다. 갤러리로 저장해 이미 보관함에서 빠진 사진은 대상이 아니고 그대로 남는다.
 
@@ -51,7 +55,7 @@
 
 ### 4. 다른 앱으로 사진 공유 (`공유`)
 
-- **촬영 직후 빠른 분류 카드 · 보관함 사진 상세 · 보관함 다중 선택** 어디서나 `공유` 버튼 제공.
+- **촬영 직후 빠른 분류 카드 · 보관함 사진 상세 · 보관함 다중 선택** 어디서나 `공유` 버튼 제공. 연속 촬영 직후 카드의 `공유(N장)` 은 이번 촬영 묶음 전체를 한꺼번에 공유한다.
 - `AndroidManifest.xml` 에 `androidx.core.content.FileProvider` 등록:
   - `authorities="${applicationId}.fileprovider"`, `exported="false"`, `grantUriPermissions="true"`
   - `res/xml/file_paths.xml` 은 `filesDir/workcam/`(`files-path`) **하나만** 노출(썸네일·DB·캐시는 노출하지 않음).
@@ -92,6 +96,7 @@ app/src/main/java/com/kkabi/workcam/
 ├─ domain/                               # 순수 계산(Android 의존 없음)
 │  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙
 │  ├─ DeleteAllPolicy.kt                 # 보관함 전체 삭제 규칙(대상 상태·확인 문구·건수)
+│  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
 ├─ data/                                 # Room
@@ -130,6 +135,7 @@ app/src/main/java/com/kkabi/workcam/
 
 - `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점
 - `DeleteAllPolicyTest` — 전체 삭제 대상이 모든 상태(`PENDING`/`TEMP`/`EXPIRED`)·만료 시각과 무관함, 0장 비활성, 건수 명시 확인 문구
+- `CaptureSessionPolicyTest` — 연속 촬영 묶음 누적(중복 방지·촬영 순서)·일부/전체 정리 시 제거·보관함 DB 에서 사라진 ID 자동 필터링·카드 닫기 초기화·2장 이상 `ACTION_SEND_MULTIPLE` 다중 공유 ID 전달·배지/버튼 문구
 - `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
 - `CompressionOptionTest` — 해상도 축소 비율·확대 금지·`inSampleSize`·기본값·용량 표기
 - `PhotoNamingTest` — 파일 이름/갤러리 표시 이름/날짜 형식
@@ -149,7 +155,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=2`, `versionName=0.1.1`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=3`, `versionName=0.1.2`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -160,5 +166,5 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 1차 구현(0.1.0) 이후 0.1.1 변경(보관함 전체 삭제·공유 권한 범위 축소)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 이번 PR 은 1차 구현(0.1.0)·0.1.1 이후 0.1.2 변경(연속 촬영 묶음 공유 — 빠른 분류 카드에서 N장 한꺼번에 공유)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.

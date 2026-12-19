@@ -12,6 +12,7 @@ app/src/main/java/com/kkabi/workcam/
 ├─ domain/                                 순수 규칙(Android 의존 없음)
 │  ├─ ExpiryPolicy.kt                      7일 만료·D-n·24h 유예·자동 삭제 시점
 │  ├─ DeleteAllPolicy.kt                   보관함 전체 삭제 대상·확인 문구·건수
+│  ├─ CaptureSessionPolicy.kt              연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt                 해상도/화질 옵션·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt       파일명·날짜·용량 표기
 ├─ data/                                   Room
@@ -22,25 +23,26 @@ app/src/main/java/com/kkabi/workcam/
 ├─ share/                                  ShareIntentFactory(ACTION_SEND/SEND_MULTIPLE+ClipData) · PhotoSharing(FileProvider)
 ├─ settings/SettingsStore.kt · work/       ExpiryCleanupWorker · ExpiryWorkScheduler
 └─ ui/                                     WorkCamViewModel · WorkCamApp(MainTab CAMERA/VAULT/SETTINGS)
-   ├─ screens/CameraScreen.kt              실행 즉시 카메라·연속 촬영·빠른 분류 카드
+   ├─ screens/CameraScreen.kt              실행 즉시 카메라·연속 촬영·빠른 분류 카드(연속 촬영 N장 썸네일 스트립·일괄 공유)
    ├─ screens/VaultScreen.kt               배너·필터·다중 선택·일괄 분류·전체 삭제
    ├─ screens/PhotoDetailScreen.kt         공유/갤러리/연장/삭제
    └─ screens/SettingsScreen.kt            압축 옵션·만료 안내·통계
-app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 7파일(Expiry·DeleteAll·Repository·Compression·Naming·ShareIntent·PhotoSharing)
+app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 8파일(Expiry·DeleteAll·CaptureSession·Repository·Compression·Naming·ShareIntent·PhotoSharing)
 ```
 
 ## 주요 심볼 위치 (대략 줄)
-- `ui/WorkCamViewModel.kt`(197) — `runExpiryScan` L50 · `onCaptureSaved` L77 · `confirmKeep` L100 · `extendOrKeep` L109 · `deletePhotos` L120 · `deleteAllPhotos` L132 · `exportToGallery` L145 · `sharePhotos` L160
+- `ui/WorkCamViewModel.kt`(262) — `sessionCaptured` L39 · `sessionCapturedIds` L42 · `runExpiryScan` L65 · `onCaptureSaved` L92 · `dismissQuickCard` L111 · `removeFromSession` L117 · `confirmKeep` L126 · `extendOrKeep` L135 · `deletePhotos` L146 · `deleteAllPhotos` L158 · `exportToGallery` L172 · `sharePhotos` L187 · `addToSession` L202 · `pruneSessionAgainst` L214 · `clearSessionIfIn` L239
 - `data/PhotoRepository.kt`(182) — `observePhotos` L30 · `registerCaptured` L36 · `scanAndPurgeExpired` L66 · `confirmKeep` L86 · `extendOrKeep` L103 · `deletePhotos` L127 · `deleteAllPhotos` L137 · `exportToGallery` L155 · `getFiles` L178
 - `domain/ExpiryPolicy.kt`(55) — `defaultExpiresAt` L19 · `extend` L22 · `remainingDays` L32 · `isPurgeDue` L53
 - `domain/DeleteAllPolicy.kt`(38) — `canDeleteAll` L19 · `targetIds` L22 · `confirmLabel` L28
+- `domain/CaptureSessionPolicy.kt`(39) — `add` L14 · `remove` L18 · `retainExisting` L22 · `shareIds` L26 · `batchLabel` L30 · `clear` L34 · `shareLabel` L37
 - `ui/WorkCamApp.kt`(183) — `WorkCamApp()` L49 · `MainTab` L42(기본 `CAMERA`, VAULT 진입 시 만료 스캔 L71)
-- `ui/screens/CameraScreen.kt`(623) L90 · `VaultScreen.kt`(708) L80 · `PhotoDetailScreen.kt`(325) L61 · `SettingsScreen.kt`(215) L41
+- `ui/screens/CameraScreen.kt`(704) L94 · `VaultScreen.kt`(708) L80 · `PhotoDetailScreen.kt`(325) L61 · `SettingsScreen.kt`(215) L41
 - `share/ShareIntentFactory.kt` — `createRequest` L49 · `buildSendIntent` L68 · `createChooserIntent` L90
 - `share/PhotoSharing.kt` — `contentUri` L22 · `shareFiles` L32 · `storage/PhotoStore.kt` — `processCaptured` L11 · `purgeRawCache` L87
 
 ## 버전 · 서명
-- 버전 단일 기준: 루트 `version.properties` (`versionCode=2`, `versionName=0.1.1`) — `app/build.gradle.kts`가 읽음
+- 버전 단일 기준: 루트 `version.properties` (`versionCode=3`, `versionName=0.1.2`) — `app/build.gradle.kts`가 읽음
 - 서명: Gradle 프로퍼티/환경변수(`WORKCAM_KEYSTORE_*`) > `keystore.properties`(gitignore, 예시 `keystore.properties.example`) · 없으면 debug 서명 폴백
 - CI 고정 키: 시크릿 `ANDROID_SIGNING_BUNDLE_BASE64`(keystore+`signing.properties` tar.gz→base64) · 지문 검증값은 `.github/workflows/build-apk.yml`의 `EXPECTED_SIGNING_SHA256`
 

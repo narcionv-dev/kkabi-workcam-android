@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.kkabi.workcam.AppGraph
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
+import com.kkabi.workcam.domain.CaptureSessionPolicy
 import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.settings.AppSettings
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -32,8 +34,17 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings: StateFlow<AppSettings> = graph.settingsStore.settings
 
-    private val _lastCaptured = MutableStateFlow<PhotoEntity?>(null)
-    val lastCaptured: StateFlow<PhotoEntity?> = _lastCaptured.asStateFlow()
+    /** 이번 촬영 묶음 — 연속 촬영으로 방금 찍은 사진들을 촬영 순서대로 유지한다. */
+    private val _sessionCaptured = MutableStateFlow<List<PhotoEntity>>(emptyList())
+    val sessionCaptured: StateFlow<List<PhotoEntity>> = _sessionCaptured.asStateFlow()
+
+    /** 이번 촬영 묶음 사진 ID 목록 — 일괄 공유·보관·갤러리·삭제에 그대로 넘긴다. */
+    val sessionCapturedIds: StateFlow<List<Long>> = sessionCaptured
+        .map { list -> list.map { it.id } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 보관함(photos)에 한 번이라도 나타났던 세션 ID — DB 에서 사라진 항목만 골라내기 위한 표시. */
+    private val seenSessionIds = mutableSetOf<Long>()
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -44,6 +55,10 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // 앱 실행 시 만료 스캔 즉시 실행 (기기 꺼짐·배터리 최적화로 WorkManager 가 밀려도 누락 방지)
         runExpiryScan()
+        // 보관함에서 삭제·이동되어 DB 에서 사라진 사진은 촬영 묶음에서도 자동으로 뺀다.
+        viewModelScope.launch {
+            photos.collect { all -> pruneSessionAgainst(all) }
+        }
     }
 
     /** 만료 스캔 + 유예 종료 항목 자동 정리. [announce] 가 true 면 결과를 스낵바로 알린다. */
@@ -79,7 +94,7 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val entity = repository.registerCaptured(rawFile, option)
-                _lastCaptured.value = entity
+                addToSession(entity)
             } catch (t: Throwable) {
                 runCatching { rawFile.delete() }
                 _message.value = "촬영본을 저장하지 못했습니다: ${t.message ?: "알 수 없는 오류"}"
@@ -92,15 +107,26 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         _message.value = "촬영 실패: ${reason ?: "다시 시도해 주세요."}"
     }
 
+    /** 빠른 분류 카드 닫기(×) — 이번 촬영 묶음을 비우고 다음 촬영은 새 묶음으로 시작한다. */
     fun dismissQuickCard() {
-        _lastCaptured.value = null
+        _sessionCaptured.value = CaptureSessionPolicy.clear(_sessionCaptured.value)
+        seenSessionIds.clear()
+    }
+
+    /** 빠른 분류 카드에서 사진 1장만 묶음에서 뺀다(보관함에는 그대로 남는다). */
+    fun removeFromSession(photoId: Long) {
+        val current = _sessionCaptured.value
+        val remaining = CaptureSessionPolicy.remove(current.map { it.id }, listOf(photoId)).toSet()
+        if (remaining.size == current.size) return
+        _sessionCaptured.value = current.filter { it.id in remaining }
+        seenSessionIds.retainAll(remaining)
     }
 
     /** '7일 임시보관' 확정(미분류 → TEMP). */
     fun confirmKeep(ids: List<Long>) {
         viewModelScope.launch {
             val changed = repository.confirmKeep(ids)
-            clearLastCapturedIfIn(ids)
+            clearSessionIfIn(ids)
             _message.value = if (changed > 0) "7일 임시보관함에 보관했습니다." else "이미 보관 중인 사진입니다."
         }
     }
@@ -111,7 +137,7 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
             val before = photos.value.associateBy { it.id }
             val hasPendingOnly = ids.isNotEmpty() && ids.all { before[it]?.state == PhotoStatus.PENDING }
             repository.extendOrKeep(ids)
-            clearLastCapturedIfIn(ids)
+            clearSessionIfIn(ids)
             _message.value = if (hasPendingOnly) "7일 임시보관함에 보관했습니다." else "보관 기간을 7일 연장했습니다."
         }
     }
@@ -120,7 +146,7 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     fun deletePhotos(ids: List<Long>) {
         viewModelScope.launch {
             val deleted = repository.deletePhotos(ids)
-            clearLastCapturedIfIn(ids)
+            clearSessionIfIn(ids)
             _message.value = "사진 ${deleted}장을 삭제했습니다."
         }
     }
@@ -133,7 +159,8 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val deleted = repository.deleteAllPhotos()
-                _lastCaptured.value = null
+                _sessionCaptured.value = emptyList()
+                seenSessionIds.clear()
                 _message.value = DeleteAllPolicy.resultMessage(deleted)
             } catch (t: Throwable) {
                 _message.value = "전체 삭제 중 문제가 발생했습니다."
@@ -145,7 +172,7 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     fun exportToGallery(ids: List<Long>) {
         viewModelScope.launch {
             val result = repository.exportToGallery(ids)
-            clearLastCapturedIfIn(ids)
+            clearSessionIfIn(ids)
             _message.value = when {
                 result.exported > 0 && result.failed == 0 ->
                     "갤러리에 저장했습니다 (Pictures/WorkCam) · ${result.exported}장"
@@ -171,12 +198,50 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 방금 촬영 카드에 떠 있는 사진이 정리(삭제·저장·보관)되면 카드도 닫는다. */
-    private fun clearLastCapturedIfIn(ids: List<Long>) {
-        val lastId = _lastCaptured.value?.id
-        if (lastId != null && lastId in ids) {
-            _lastCaptured.value = null
+    /** 새 촬영본을 이번 촬영 묶음 끝에 누적한다(중복 무시, 촬영 순서 유지). */
+    private fun addToSession(entity: PhotoEntity) {
+        val current = _sessionCaptured.value
+        val ids = current.map { it.id }
+        if (CaptureSessionPolicy.add(ids, entity.id).size == ids.size) return
+        _sessionCaptured.value = current + entity
+    }
+
+    /**
+     * 보관함(photos) 변화에 맞춰 묶음을 걸러낸다.
+     * 한 번이라도 보관함 목록에 보였던 사진이 사라지면 제거하고,
+     * 아직 Room 목록에 반영되기 전인 방금 찍은 사진은 남긴다.
+     */
+    private fun pruneSessionAgainst(all: List<PhotoEntity>) {
+        val current = _sessionCaptured.value
+        if (current.isEmpty()) {
+            seenSessionIds.clear()
+            return
         }
+        val existing = all.mapTo(HashSet()) { it.id }
+        val updated = current.filter { photo ->
+            when {
+                photo.id in existing -> {
+                    seenSessionIds.add(photo.id)
+                    true
+                }
+                photo.id !in seenSessionIds -> true
+                else -> false
+            }
+        }
+        if (updated.size != current.size) {
+            _sessionCaptured.value = updated
+            val kept = updated.mapTo(HashSet()) { it.id }
+            seenSessionIds.retainAll(kept)
+        }
+    }
+
+    /** 묶음에 든 사진이 정리(삭제·갤러리 저장·보관)되면 묶음에서도 뺀다. */
+    private fun clearSessionIfIn(ids: List<Long>) {
+        val current = _sessionCaptured.value
+        val remaining = CaptureSessionPolicy.remove(current.map { it.id }, ids).toSet()
+        if (remaining.size == current.size) return
+        _sessionCaptured.value = current.filter { it.id in remaining }
+        seenSessionIds.retainAll(remaining)
     }
 
     fun setCompression(option: CompressionOption) {
