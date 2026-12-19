@@ -1,0 +1,83 @@
+name: Build APK
+
+# main 푸시·PR·수동 실행마다 debug·release APK를 만들고 release APK 를 산출물로 올린다.
+# 실제 절차는 ci/ci.sh 에 있고, 이 워크플로우는 그 단계를 순서대로 부른다.
+# 서명은 시크릿 ANDROID_SIGNING_BUNDLE_BASE64(keystore + 비밀번호 tar.gz → base64)로 복원한
+# 고정 키로 한다. 시크릿이 비면 러너가 새로 만든 debug 키로 서명한다(업데이트 설치 불가).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 이 키(SHA-256)로 서명됐는지 확인하는 값. 키를 바꾸면 여기도 함께 바꾼다.
+  EXPECTED_SIGNING_SHA256: '0d720101eaa7c45561e819afc9e67a4b97e98e2f0a284d3e913c5b34f161088a'
+
+jobs:
+  build:
+    name: test · assembleDebug · assembleRelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install SDK platform and build-tools
+        run: bash ci/ci.sh sdk
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing keystore
+        id: signing
+        env:
+          ANDROID_SIGNING_BUNDLE_BASE64: ${{ secrets.ANDROID_SIGNING_BUNDLE_BASE64 }}
+        run: bash ci/ci.sh prepare-signing
+
+      - name: Unit test
+        run: bash ci/ci.sh test
+
+      - name: Build debug and release APK
+        run: bash ci/ci.sh build "${{ steps.signing.outputs.keystore }}"
+
+      - name: Verify release APK signing certificate
+        run: bash ci/ci.sh verify "${{ steps.signing.outputs.keystore }}"
+
+      - name: Upload release APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workcam-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workcam-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
