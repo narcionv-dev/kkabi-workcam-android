@@ -44,33 +44,37 @@ object ImageCompressor {
             ?: error("이미지 디코딩에 실패했습니다.")
 
         var bitmap = decoded
-        val matrix = orientationMatrix(orientation)
-        if (matrix != null) {
-            val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            if (oriented !== bitmap) {
-                bitmap.recycle()
-                bitmap = oriented
+        try {
+            val matrix = orientationMatrix(orientation)
+            if (matrix != null) {
+                val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                if (oriented !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = oriented
+                }
             }
-        }
 
-        val (targetW, targetH) = option.targetSize(bitmap.width, bitmap.height)
-        if (targetW > 0 && targetH > 0 && (bitmap.width != targetW || bitmap.height != targetH)) {
-            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-            if (scaled !== bitmap) {
-                bitmap.recycle()
-                bitmap = scaled
+            val (targetW, targetH) = option.targetSize(bitmap.width, bitmap.height)
+            if (targetW > 0 && targetH > 0 && (bitmap.width != targetW || bitmap.height != targetH)) {
+                val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+                if (scaled !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = scaled
+                }
             }
-        }
 
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { out ->
-            val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, option.quality.coerceIn(1, 100), out)
-            require(ok) { "JPEG 저장에 실패했습니다." }
+            outFile.parentFile?.mkdirs()
+            FileOutputStream(outFile).use { out ->
+                val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, option.quality.coerceIn(1, 100), out)
+                require(ok) { "JPEG 저장에 실패했습니다." }
+            }
+            val width = bitmap.width
+            val height = bitmap.height
+            return Result(width = width, height = height, sizeBytes = outFile.length())
+        } finally {
+            // 예외 경로에서도 디코딩한 비트맵을 즉시 해제한다.
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
-        val width = bitmap.width
-        val height = bitmap.height
-        bitmap.recycle()
-        return Result(width = width, height = height, sizeBytes = outFile.length())
     }
 
     /** 최종 사진 파일에서 보관함 썸네일을 만든다(짧은 변 기준 maxDimension 이내). */
@@ -89,23 +93,26 @@ object ImageCompressor {
             ) ?: return false
 
             var bitmap = decoded
-            val currentLongest = maxOf(bitmap.width, bitmap.height)
-            if (currentLongest > maxDimension) {
-                val scale = maxDimension.toFloat() / currentLongest.toFloat()
-                val w = (bitmap.width * scale).toInt().coerceAtLeast(1)
-                val h = (bitmap.height * scale).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)
-                if (scaled !== bitmap) {
-                    bitmap.recycle()
-                    bitmap = scaled
+            try {
+                val currentLongest = maxOf(bitmap.width, bitmap.height)
+                if (currentLongest > maxDimension) {
+                    val scale = maxDimension.toFloat() / currentLongest.toFloat()
+                    val w = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                    val h = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)
+                    if (scaled !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = scaled
+                    }
                 }
+                thumbFile.parentFile?.mkdirs()
+                FileOutputStream(thumbFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-            thumbFile.parentFile?.mkdirs()
-            val ok = FileOutputStream(thumbFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
-            }
-            bitmap.recycle()
-            ok
+            true
         }.getOrDefault(false)
     }
 

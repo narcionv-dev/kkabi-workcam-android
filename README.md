@@ -140,6 +140,13 @@ keyPassword=...
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
 - 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다.
 
+### CI (GitHub Actions · 고정 서명)
+
+- `.github/workflows/build-apk.yml` 이 `main` 푸시·PR·수동 실행마다 `ci/ci.sh` 의 단계(`sdk` → `prepare-signing` → `test` → `build` → `verify`)를 실행한다.
+- 서명 키는 저장소 시크릿 `ANDROID_SIGNING_BUNDLE_BASE64`(keystore + `signing.properties` tar.gz → base64)로 복원하며, 키·비밀번호는 저장소에 커밋하지 않는다. 시크릿이 없으면 debug 키로 폴백한다.
+- `verify` 단계에서 release APK 의 서명 인증서 SHA-256 이 `EXPECTED_SIGNING_SHA256` 과 일치하는지 확인하고, `workcam-release-apk`(릴리스 APK)·`workcam-debug-apk`(디버그 APK) 아티팩트를 올린다.
+- 로컬에서 같은 절차로 검증할 때: `WORKCAM_KEYSTORE_PATH=<jks> WORKCAM_KEY_ALIAS=workcam WORKCAM_KEYSTORE_PASSWORD=... bash ci/ci.sh build <jks>` 후 `EXPECTED_SIGNING_SHA256=<지문> bash ci/ci.sh verify <jks>`.
+
 ## 알려진 제한 · 다음 단계
 
 - 이번 PR 은 1차 구현이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.

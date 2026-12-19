@@ -220,8 +220,10 @@ private fun CameraContent(
     var cameraReady by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var lensFacing by rememberSaveable { mutableStateOf(CameraSelector.LENS_FACING_BACK) }
+    // 카메라 오류 뒤 '다시 시도'가 같은 설정으로도 재바인딩되게 하는 시도 카운터
+    var bindAttempt by remember { mutableStateOf(0) }
 
-    DisposableEffect(lifecycleOwner, lensFacing) {
+    DisposableEffect(lifecycleOwner, lensFacing, bindAttempt) {
         val future = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
         var provider: ProcessCameraProvider? = null
@@ -270,9 +272,6 @@ private fun CameraContent(
         }
     }
 
-    // raw 파일 콜백에서 최신 상태를 보도록 rememberUpdatedState 사용
-    val latestLensFacing = remember(lensFacing) { lensFacing }
-
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { previewView },
@@ -292,7 +291,10 @@ private fun CameraContent(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(onClick = { lensFacing = latestLensFacing }) {
+                    FilledTonalButton(onClick = {
+                        cameraError = null
+                        bindAttempt++
+                    }) {
                         Text("다시 시도")
                     }
                 }
