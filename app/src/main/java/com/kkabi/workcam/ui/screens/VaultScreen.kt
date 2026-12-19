@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ import androidx.compose.foundation.clickable
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
+import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.formatBytes
@@ -72,6 +74,7 @@ enum class VaultFilter(val label: String) {
  * - 진입할 때마다(root) 만료 스캔을 즉시 실행
  * - 상단 만료(D-1) 배너·만료됨 배너, 카드에 상태·만료 날짜·남은 일수(D-n)
  * - 카드 탭 → 상세(공유·갤러리 저장·+7일 연장·즉시 삭제), 길게 누르기/선택 → 다중 선택 일괄 분류
+ * - 헤더 `전체 삭제` → 만료·상태와 무관하게 보관함의 모든 사진을 확인 다이얼로그(`전체 삭제(N장)`) 뒤 일괄 삭제
  */
 @Composable
 fun VaultScreen(
@@ -117,10 +120,18 @@ fun VaultScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmDeleteIds by remember { mutableStateOf<List<Long>?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
 
     LaunchedEffect(photos) {
         val valid = photos.map { it.id }.toSet()
         selectedIds = selectedIds.intersect(valid)
+    }
+
+    // 전체 삭제 확인 중 보관함이 비게 되면(자동 정리·다른 삭제) 다이얼로그를 닫는다.
+    LaunchedEffect(confirmDeleteAll, countAll) {
+        if (confirmDeleteAll && !DeleteAllPolicy.canDeleteAll(countAll)) {
+            confirmDeleteAll = false
+        }
     }
 
     fun exitSelection() {
@@ -156,6 +167,15 @@ fun VaultScreen(
             if (selectionMode) {
                 TextButton(onClick = { exitSelection() }) { Text("선택 닫기") }
             } else {
+                TextButton(
+                    onClick = { confirmDeleteAll = true },
+                    enabled = DeleteAllPolicy.canDeleteAll(countAll),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("전체 삭제")
+                }
                 TextButton(
                     onClick = { selectionMode = true },
                     enabled = visible.isNotEmpty()
@@ -367,6 +387,33 @@ fun VaultScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteIds = null }) { Text("취소") }
+            }
+        )
+    }
+
+    // 임시보관 전체 삭제 확인 — 만료·상태와 무관하게 보관함의 모든 사진이 대상
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text(DeleteAllPolicy.dialogTitle()) },
+            text = { Text(DeleteAllPolicy.confirmMessage(countAll)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteAllPhotos()
+                        confirmDeleteAll = false
+                        exitSelection()
+                    },
+                    enabled = DeleteAllPolicy.canDeleteAll(countAll)
+                ) {
+                    Text(
+                        text = DeleteAllPolicy.confirmLabel(countAll),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) { Text("취소") }
             }
         )
     }

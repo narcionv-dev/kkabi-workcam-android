@@ -8,6 +8,7 @@ import com.kkabi.workcam.AppGraph
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.CompressionOption
+import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.settings.AppSettings
 import com.kkabi.workcam.share.PhotoSharing
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -121,6 +122,22 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
             val deleted = repository.deletePhotos(ids)
             clearLastCapturedIfIn(ids)
             _message.value = "사진 ${deleted}장을 삭제했습니다."
+        }
+    }
+
+    /**
+     * 임시보관 전체 삭제 — 상태(미분류·임시보관·만료됨)·만료 시각과 무관하게
+     * 보관함의 모든 사진을 원본·썸네일·메모리 캐시·DB 행까지 함께 지운다.
+     */
+    fun deleteAllPhotos() {
+        viewModelScope.launch {
+            try {
+                val deleted = repository.deleteAllPhotos()
+                _lastCaptured.value = null
+                _message.value = DeleteAllPolicy.resultMessage(deleted)
+            } catch (t: Throwable) {
+                _message.value = "전체 삭제 중 문제가 발생했습니다."
+            }
         }
     }
 

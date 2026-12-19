@@ -27,6 +27,17 @@ class ShareIntentFactoryTest {
         assertTrue(request.grantReadUriPermission)
         assertFalse(request.isMultiple)
         assertEquals("업무용 사진", request.clipLabel)
+        assertEquals(ShareIntentFactory.GRANT_MODE_CHOOSER_CLIP_DATA, request.grantMode)
+    }
+
+    @Test
+    fun multiplePhotos_usesSendMultipleWithChooserClipDataGrantOnly() {
+        val request = ShareIntentFactory.createRequest(listOf(uri1, uri2))
+        assertTrue(request.isMultiple)
+        assertTrue(request.grantReadUriPermission)
+        // 사전 grantUriPermission 없이 chooser + ClipData 로만 권한을 준다
+        assertEquals("chooser_clip_data", request.grantMode)
+        assertEquals(ShareIntentFactory.GRANT_MODE_CHOOSER_CLIP_DATA, request.grantMode)
     }
 
     @Test

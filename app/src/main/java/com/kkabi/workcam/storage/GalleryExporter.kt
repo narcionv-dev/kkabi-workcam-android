@@ -12,13 +12,19 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import java.io.File
 
+/** PhotoRepository 가 의존하는 갤러리 내보내기 계약 — 단위 테스트에서는 가짜 구현으로 대체한다. */
+interface GalleryExport {
+    /** 성공하면 공용 갤러리 URI, 실패(권한·공간 부족 등)하면 null. */
+    fun export(source: File, displayName: String): Uri?
+}
+
 /**
  * '중요(갤러리 저장)' 선택 시에만 공용 갤러리(Pictures/WorkCam)로 복사한다.
  *
  * - Android 10(API 29)+ : MediaStore + IS_PENDING, 저장소 권한 불필요.
  * - Android 8~9(API 26~28) : WRITE_EXTERNAL_STORAGE 필요, Pictures/WorkCam 에 쓴 뒤 미디어 스캔.
  */
-class GalleryExporter(context: Context) {
+class GalleryExporter(context: Context) : GalleryExport {
     private val appContext = context.applicationContext
 
     companion object {
@@ -34,8 +40,7 @@ class GalleryExporter(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** 성공하면 공용 갤러리 URI, 실패(권한·공간 부족 등)하면 null. */
-    fun export(source: File, displayName: String): Uri? {
+    override fun export(source: File, displayName: String): Uri? {
         if (!source.isFile) return null
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

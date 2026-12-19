@@ -16,7 +16,12 @@
 - `main` 병합 뒤 **최종본 한 번만** APK를 전달한다(PR 단계에서는 APK를 만들지 않는다).
 - 작업 전 `git pull`, 같은 파일 동시 수정 금지.
 
-## 구현된 기능 (1차)
+## 변경 이력
+
+- **0.1.1** (`versionCode 2`) — 보관함 `전체 삭제`(만료·상태 무관, 확인 다이얼로그 `전체 삭제(N장)`), 공유 읽기 권한 범위 축소(chooser + `ClipData` + `FLAG_GRANT_READ_URI_PERMISSION` 만 사용, 사전 `grantUriPermission` 제거), 문서·테스트 정리.
+- **0.1.0** (`versionCode 1`) — 1차 구현(카메라·7일 임시보관·갤러리 저장·다른 앱 공유).
+
+## 구현된 기능
 
 ### 1. 실행 즉시 카메라 · 연속 촬영 · 빠른 분류
 
@@ -24,6 +29,7 @@
 - 셔터를 여러 번 눌러 **연속 촬영** — 촬영한 사진은 곧바로 압축되어 앱 내부 보관함에 `PENDING(미분류)` 상태로 저장된다.
 - **촬영 직후 하단 빠른 분류 카드**: `즉시 삭제` / `7일 보관` / `갤러리` / `공유`. (설정에서 카드를 끄고 연속 촬영 후 한꺼번에 정리할 수도 있다.)
 - **한 화면 일괄 분류**: 상단 `미분류 N장 정리` → 보관함 `미분류` 필터에서 카드를 길게 누르거나 `선택` 으로 다중 선택 → `공유` / `갤러리` / `7일 보관·+7일 연장` / `삭제`.
+- **보관함 전체 삭제**: 보관함 헤더의 `전체 삭제` → 확인 다이얼로그(`임시보관 전체 삭제`, 버튼 `전체 삭제(N장)`, `취소`) → 만료 시각·상태(`미분류`/`임시보관`/`만료됨`)와 상관없이 보관함의 모든 사진을 한 번에 삭제한다. 원본 파일·썸네일 파일·메모리 캐시·Room DB 행을 함께 정리하며, 보관함이 비어 있으면(0장) 버튼이 비활성화된다. 갤러리로 저장해 이미 보관함에서 빠진 사진은 대상이 아니고 그대로 남는다.
 
 ### 2. 저장 분리 · 압축 · 백업 제외
 
@@ -53,13 +59,14 @@
   - 1장 → `Intent.ACTION_SEND` (`image/jpeg`), `EXTRA_STREAM = Uri`
   - 여러 장 → `Intent.ACTION_SEND_MULTIPLE` (`image/jpeg`), `EXTRA_STREAM = ArrayList<Uri>`
   - `Intent.FLAG_GRANT_READ_URI_PERMISSION` + `ClipData`(모든 URI) 설정 후 `Intent.createChooser` 실행.
+- **권한 범위 축소**: `queryIntentActivities` + `grantUriPermission` 으로 모든 공유 대상 앱에 미리 권한을 뿌리지 않는다. `ShareIntentFactory` 가 만든 **chooser + `ClipData` + `Intent.FLAG_GRANT_READ_URI_PERMISSION`** 만으로, 시스템 공유 시트에서 사용자가 실제로 고른 앱에만 임시 읽기 권한이 간다.
 - 갤러리에 저장하지 않은 **7일 임시 보관 사진도 카카오톡·메일 등 다른 앱으로 바로 공유**된다. 공유는 파일을 복사하지 않고 URI 읽기 권한만 임시로 주므로, 앱 내부 원본은 예정대로 7일 후 만료·자동 삭제된다.
-- 순수 생성 로직은 `ShareIntentFactory`(`ShareRequest`)로 분리해 단위 테스트(`ShareIntentFactoryTest`)로 검증한다.
+- 순수 생성 로직은 `ShareIntentFactory`(`ShareRequest`)로 분리해 단위 테스트(`ShareIntentFactoryTest`)로 검증하고, 존재하는 파일만 고르는 `PhotoSharing.shareableFiles` 는 `PhotoSharingTest` 로 검증한다.
 
 ### 5. 7일 만료 관리 (만료 시각 기준)
 
 - 만료 시각 `expiresAt = 촬영 시각 + 7일`.
-- **즉시 스캔**: 앱 실행 시(`WorkCamViewModel.init`), 보관함 화면 진입 시(`WorkCamScreen`), 설정의 `지금 만료 정리 실행`.
+- **즉시 스캔**: 앱 실행 시(`WorkCamViewModel.init`), 보관함 화면 진입 시(`WorkCamApp`), 설정의 `지금 만료 정리 실행`.
 - **일일 주기 정리**: `WorkManager` `PeriodicWorkRequestBuilder<ExpiryCleanupWorker>(1, TimeUnit.DAYS)` — 기기 꺼짐·배터리 최적화로 지연될 수 있어 앱 실행·보관함 진입 스캔이 실제 보장 장치다.
 - **만료 처리 흐름**(`ExpiryPolicy`):
   1. 만료 시각이 지나면 `PENDING/TEMP` → `EXPIRED('만료됨')` 로 전환하고 `expiredAt` 기록. 바로 지우지 않고 보관함 상단 **만료 배너**와 `만료됨` 필터에 띄운다.
@@ -84,16 +91,17 @@ app/src/main/java/com/kkabi/workcam/
 ├─ MainActivity.kt                       # Compose 진입점
 ├─ domain/                               # 순수 계산(Android 의존 없음)
 │  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙
+│  ├─ DeleteAllPolicy.kt                 # 보관함 전체 삭제 규칙(대상 상태·확인 문구·건수)
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
 ├─ data/                                 # Room
 │  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED)
 │  ├─ PhotoDao.kt / WorkCamDatabase.kt
-│  └─ PhotoRepository.kt                 # 등록·만료 스캔·연장·삭제·갤러리 내보내기
+│  └─ PhotoRepository.kt                 # 등록·만료 스캔·연장·삭제·전체 삭제·갤러리 내보내기
 ├─ storage/
-│  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시
+│  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
-│  ├─ GalleryExporter.kt                 # MediaStore(29+) / 레거시(26~28)
+│  ├─ GalleryExporter.kt                 # MediaStore(29+) / 레거시(26~28) (`GalleryExport` 계약)
 │  └─ ThumbnailLoader.kt                 # 축소 디코딩 + LruCache
 ├─ share/
 │  ├─ ShareIntentFactory.kt              # ACTION_SEND / SEND_MULTIPLE + ClipData + 플래그
@@ -102,7 +110,7 @@ app/src/main/java/com/kkabi/workcam/
 ├─ work/                                 # ExpiryCleanupWorker, ExpiryWorkScheduler
 └─ ui/                                   # WorkCamViewModel, WorkCamApp, theme, components, screens
    ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드
-   ├─ screens/VaultScreen.kt             # 보관함·배너·필터·다중 선택 일괄 분류
+   ├─ screens/VaultScreen.kt             # 보관함·배너·필터·다중 선택 일괄 분류·전체 삭제
    ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/연장/삭제
    └─ screens/SettingsScreen.kt          # 압축 옵션·만료 안내·통계
 ```
@@ -121,9 +129,12 @@ app/src/main/java/com/kkabi/workcam/
 단위 테스트(`app/src/test/...`):
 
 - `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점
+- `DeleteAllPolicyTest` — 전체 삭제 대상이 모든 상태(`PENDING`/`TEMP`/`EXPIRED`)·만료 시각과 무관함, 0장 비활성, 건수 명시 확인 문구
+- `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
 - `CompressionOptionTest` — 해상도 축소 비율·확대 금지·`inSampleSize`·기본값·용량 표기
 - `PhotoNamingTest` — 파일 이름/갤러리 표시 이름/날짜 형식
-- `ShareIntentFactoryTest` — 1장 `ACTION_SEND` / 여러 장 `ACTION_SEND_MULTIPLE`, `image/jpeg`, 읽기 권한 플래그, URI 정리·빈 목록 거부
+- `ShareIntentFactoryTest` — 1장 `ACTION_SEND` / 여러 장 `ACTION_SEND_MULTIPLE`, `image/jpeg`, 읽기 권한 플래그, chooser+`ClipData` 권한 범위, URI 정리·빈 목록 거부
+- `PhotoSharingTest` — 존재하는 공유 파일만 선별(`shareableFiles`), chooser+`ClipData` 권한 범위 정책
 
 ### Release 서명 (`keystore.properties`)
 
@@ -138,7 +149,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다.
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=2`, `versionName=0.1.1`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -149,5 +160,5 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 1차 구현이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 이번 PR 은 1차 구현(0.1.0) 이후 0.1.1 변경(보관함 전체 삭제·공유 권한 범위 축소)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.

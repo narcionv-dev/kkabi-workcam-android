@@ -6,6 +6,13 @@ import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.PhotoNaming
 import java.io.File
 
+/** PhotoRepository 가 의존하는 파일 저장소 계약 — 단위 테스트에서는 가짜 구현으로 대체한다. */
+interface PhotoFiles {
+    fun processCaptured(rawFile: File, option: CompressionOption, capturedAt: Long): PhotoStore.ProcessedPhoto
+    fun deleteFiles(photo: PhotoEntity)
+    fun photoFile(photo: PhotoEntity): File
+}
+
 /**
  * 앱 내부 저장소 배치.
  *
@@ -15,7 +22,7 @@ import java.io.File
  *
  * 전부 앱 내부라 미디어 스캐너(공용 갤러리)에 노출되지 않는다.
  */
-class PhotoStore(context: Context) {
+class PhotoStore(context: Context) : PhotoFiles {
     private val appContext = context.applicationContext
 
     val photosDir: File
@@ -25,7 +32,7 @@ class PhotoStore(context: Context) {
     val rawDir: File
         get() = File(appContext.cacheDir, "workcam_raw").apply { mkdirs() }
 
-    fun photoFile(photo: PhotoEntity): File = File(photosDir, photo.fileName)
+    override fun photoFile(photo: PhotoEntity): File = File(photosDir, photo.fileName)
     fun thumbFile(photo: PhotoEntity): File = File(thumbsDir, photo.thumbName)
 
     fun createRawCaptureFile(): File = File(rawDir, "raw_${System.nanoTime()}.jpg")
@@ -39,7 +46,7 @@ class PhotoStore(context: Context) {
     )
 
     /** raw 촬영 파일을 압축·저장하고 썸네일을 만든 뒤 raw 를 지운다. */
-    fun processCaptured(rawFile: File, option: CompressionOption, capturedAt: Long): ProcessedPhoto {
+    override fun processCaptured(rawFile: File, option: CompressionOption, capturedAt: Long): ProcessedPhoto {
         val base = uniqueBaseName(capturedAt)
         val fileName = "$base.jpg"
         val thumbName = "$base.thumb.jpg"
@@ -67,7 +74,7 @@ class PhotoStore(context: Context) {
     }
 
     /** 원본·썸네일·메모리 캐시를 함께 삭제한다(DB 행은 Repository 가 지운다). */
-    fun deleteFiles(photo: PhotoEntity) {
+    override fun deleteFiles(photo: PhotoEntity) {
         val original = photoFile(photo)
         val thumb = thumbFile(photo)
         ThumbnailLoader.invalidate(original.absolutePath)
