@@ -155,7 +155,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=2`, `versionName=0.1.1`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=3`, `versionName=0.1.2`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -166,5 +166,5 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 1차 구현(0.1.0) 이후 0.1.1 변경(보관함 전체 삭제·공유 권한 범위 축소)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 이번 PR 은 1차 구현(0.1.0)·0.1.1 이후 0.1.2 변경(연속 촬영 묶음 공유 — 빠른 분류 카드에서 N장 한꺼번에 공유)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.
