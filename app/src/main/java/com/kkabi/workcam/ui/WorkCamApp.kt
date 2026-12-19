@@ -49,7 +49,8 @@ enum class MainTab(val label: String) {
 fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
     val photos by vm.photos.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val lastCaptured by vm.lastCaptured.collectAsStateWithLifecycle()
+    val sessionCaptured by vm.sessionCaptured.collectAsStateWithLifecycle()
+    val sessionCapturedIds by vm.sessionCapturedIds.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
 
@@ -153,7 +154,8 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
                 )
                 tab == MainTab.CAMERA -> CameraScreen(
                     vm = vm,
-                    lastCaptured = lastCaptured,
+                    sessionCaptured = sessionCaptured,
+                    sessionCapturedIds = sessionCapturedIds,
                     settings = settings,
                     pendingCount = pendingCount,
                     onOpenPending = {

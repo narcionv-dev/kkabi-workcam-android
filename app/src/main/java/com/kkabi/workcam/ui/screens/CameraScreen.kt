@@ -17,6 +17,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.PhotoEntity
+import com.kkabi.workcam.domain.CaptureSessionPolicy
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.settings.AppSettings
@@ -84,12 +87,14 @@ import com.kkabi.workcam.ui.components.PhotoImage
  * 앱 실행 즉시 보이는 카메라 화면.
  * - 촬영하면 app 내부 저장소에 바로 저장(기본 7일 임시 보관, 만료 시각 기준)
  * - 연속 촬영 가능 — 촬영 직후 하단 카드에서 즉시 삭제 / 7일 보관 / 갤러리 / 공유
+ *   (2장 이상 연속 촬영하면 이번 촬영 묶음 N장을 썸네일 스트립으로 보여주고 공유·일괄 처리한다)
  * - 상단 '미분류 N장' 으로 한 화면 일괄 분류(보관함 미분류 필터 + 다중 선택)로 이동
  */
 @Composable
 fun CameraScreen(
     vm: WorkCamViewModel,
-    lastCaptured: PhotoEntity?,
+    sessionCaptured: List<PhotoEntity>,
+    sessionCapturedIds: List<Long>,
     settings: AppSettings,
     pendingCount: Int,
     onOpenPending: () -> Unit,
@@ -132,7 +137,8 @@ fun CameraScreen(
     if (hasPermission) {
         CameraContent(
             vm = vm,
-            lastCaptured = lastCaptured,
+            sessionCaptured = sessionCaptured,
+            sessionCapturedIds = sessionCapturedIds,
             settings = settings,
             pendingCount = pendingCount,
             onOpenPending = onOpenPending,
@@ -200,7 +206,8 @@ private fun CameraPermissionScreen(
 @Composable
 private fun CameraContent(
     vm: WorkCamViewModel,
-    lastCaptured: PhotoEntity?,
+    sessionCaptured: List<PhotoEntity>,
+    sessionCapturedIds: List<Long>,
     settings: AppSettings,
     pendingCount: Int,
     onOpenPending: () -> Unit,
@@ -384,10 +391,11 @@ private fun CameraContent(
                 .padding(bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (lastCaptured != null && settings.showQuickClassifyCard) {
+            if (sessionCaptured.isNotEmpty() && settings.showQuickClassifyCard) {
                 QuickCaptureCard(
                     vm = vm,
-                    photo = lastCaptured,
+                    photos = sessionCaptured,
+                    sessionIds = sessionCapturedIds,
                     onExport = onExport,
                     onDismiss = { vm.dismissQuickCard() }
                 )
@@ -506,13 +514,21 @@ private fun takePhoto(
 @Composable
 private fun QuickCaptureCard(
     vm: WorkCamViewModel,
-    photo: PhotoEntity,
+    photos: List<PhotoEntity>,
+    sessionIds: List<Long>,
     onExport: (List<Long>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val thumbPath = vm.photoStore.thumbFile(photo).absolutePath
+    val latest = photos.lastOrNull() ?: return
+    val actionsIds = sessionIds.ifEmpty { photos.map { it.id } }
+    val batchLabel = CaptureSessionPolicy.batchLabel(photos.size)
     val now = System.currentTimeMillis()
+    val stripScroll = rememberScrollState()
+    // 연속 촬영으로 장수가 늘면 최신 썸네일이 보이도록 스트립 끝으로 스크롤한다.
+    LaunchedEffect(photos.size, stripScroll.maxValue) {
+        if (photos.size >= 2) stripScroll.animateScrollTo(stripScroll.maxValue)
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = Color(0xF2161C24),
@@ -521,35 +537,100 @@ private fun QuickCaptureCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PhotoImage(
-                    path = thumbPath,
-                    maxDimension = 240,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                )
-                Spacer(Modifier.width(10.dp))
+                if (photos.size == 1) {
+                    PhotoImage(
+                        path = vm.photoStore.thumbFile(latest).absolutePath,
+                        maxDimension = 240,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "방금 촬영",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "${ExpiryPolicy.dayLabel(photo.expiresAt, now)} · " +
-                            "만료 예정 ${PhotoNaming.formatDateTime(photo.expiresAt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (batchLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = batchLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "최근 사진 만료 예정 ${PhotoNaming.formatDateTime(latest.expiresAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "방금 촬영",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${ExpiryPolicy.dayLabel(latest.expiresAt, now)} · " +
+                                "만료 예정 ${PhotoNaming.formatDateTime(latest.expiresAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "나중에 분류",
+                        contentDescription = if (batchLabel != null) "촬영 묶음 닫기" else "나중에 분류",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+            if (photos.size >= 2) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(stripScroll),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    photos.forEach { photo ->
+                        Box {
+                            PhotoImage(
+                                path = vm.photoStore.thumbFile(photo).absolutePath,
+                                maxDimension = 240,
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(2.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xCC000000))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "이 사진 묶음에서 빼기"
+                                    ) { vm.removeFromSession(photo.id) }
+                                    .semantics { contentDescription = "이 사진 빼기" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -563,7 +644,7 @@ private fun QuickCaptureCard(
                     },
                     label = "즉시 삭제",
                     tint = MaterialTheme.colorScheme.error
-                ) { vm.deletePhotos(listOf(photo.id)) }
+                ) { vm.deletePhotos(actionsIds) }
 
                 QuickAction(
                     icon = { tint ->
@@ -571,7 +652,7 @@ private fun QuickCaptureCard(
                     },
                     label = "7일 보관",
                     tint = MaterialTheme.colorScheme.primary
-                ) { vm.confirmKeep(listOf(photo.id)) }
+                ) { vm.confirmKeep(actionsIds) }
 
                 QuickAction(
                     icon = { tint ->
@@ -584,15 +665,15 @@ private fun QuickCaptureCard(
                     },
                     label = "갤러리",
                     tint = MaterialTheme.colorScheme.secondary
-                ) { onExport(listOf(photo.id)) }
+                ) { onExport(actionsIds) }
 
                 QuickAction(
                     icon = { tint ->
                         Icon(Icons.Filled.Share, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                     },
-                    label = "공유",
+                    label = CaptureSessionPolicy.shareLabel(photos.size),
                     tint = Color(0xFF93C5FD)
-                ) { vm.sharePhotos(context, listOf(photo.id)) }
+                ) { vm.sharePhotos(context, actionsIds) }
             }
         }
     }
