@@ -19,7 +19,9 @@ data class ShareRequest(
     val mimeType: String,
     val uriStrings: List<String>,
     val grantReadUriPermission: Boolean,
-    val clipLabel: String
+    val clipLabel: String,
+    /** 권한 부여 범위 — 항상 chooser + ClipData 로 사용자가 고른 앱에만 준다. */
+    val grantMode: String = ShareIntentFactory.GRANT_MODE_CHOOSER_CLIP_DATA
 ) {
     val isMultiple: Boolean get() = action == ShareIntentFactory.ACTION_SEND_MULTIPLE
 }
@@ -32,6 +34,13 @@ object ShareIntentFactory {
     const val CHOOSER_TITLE = "사진 공유"
     const val DEFAULT_CLIP_LABEL = "업무용 사진"
     const val EXTRA_STREAM = "android.intent.extra.STREAM"
+
+    /**
+     * 읽기 권한 부여 범위 — chooser + ClipData + FLAG_GRANT_READ_URI_PERMISSION 만 쓴다.
+     * queryIntentActivities 로 해석 가능한 모든 공유 앱에 미리 grantUriPermission 을
+     * 뿌리지 않고, 시스템 공유 시트에서 사용자가 고른 앱에만 임시로 읽기 권한이 간다.
+     */
+    const val GRANT_MODE_CHOOSER_CLIP_DATA = "chooser_clip_data"
 
     /**
      * 공유 요청의 순수 명세. URI 목록이 비었으면 예외.
@@ -50,7 +59,8 @@ object ShareIntentFactory {
             mimeType = mimeType,
             uriStrings = cleaned,
             grantReadUriPermission = true,
-            clipLabel = clipLabel
+            clipLabel = clipLabel,
+            grantMode = GRANT_MODE_CHOOSER_CLIP_DATA
         )
     }
 

@@ -3,8 +3,8 @@ package com.kkabi.workcam.data
 import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.PhotoNaming
-import com.kkabi.workcam.storage.GalleryExporter
-import com.kkabi.workcam.storage.PhotoStore
+import com.kkabi.workcam.storage.GalleryExport
+import com.kkabi.workcam.storage.PhotoFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -22,8 +22,8 @@ data class ExportResult(
 
 class PhotoRepository(
     private val dao: PhotoDao,
-    private val photoStore: PhotoStore,
-    private val galleryExporter: GalleryExporter,
+    private val photoStore: PhotoFiles,
+    private val galleryExporter: GalleryExport,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
 
@@ -125,13 +125,27 @@ class PhotoRepository(
 
     /** 즉시 삭제 — 원본·썸네일·메모리 캐시·DB 행을 함께 지운다. */
     suspend fun deletePhotos(ids: List<Long>): Int = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext 0
+        deleteEntries(dao.findByIds(ids))
+    }
+
+    /**
+     * 임시보관 전체 삭제 — 만료 시각·상태(PENDING/TEMP/EXPIRED)와 무관하게
+     * 보관함(DB)의 모든 사진을 원본·썸네일·메모리 캐시·DB 행까지 함께 지운다.
+     * 갤러리로 내보내져 이미 DB 에서 빠진 사진은 대상이 아니며, 반환값은 삭제한 보관함 사진 수다.
+     */
+    suspend fun deleteAllPhotos(): Int = withContext(Dispatchers.IO) {
+        deleteEntries(dao.getAll())
+    }
+
+    private suspend fun deleteEntries(photos: List<PhotoEntity>): Int {
         var deleted = 0
-        for (photo in dao.findByIds(ids)) {
+        for (photo in photos) {
             photoStore.deleteFiles(photo)
             dao.deleteById(photo.id)
             deleted++
         }
-        deleted
+        return deleted
     }
 
     /**

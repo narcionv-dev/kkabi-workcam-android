@@ -15,6 +15,10 @@ interface PhotoDao {
     @Query("SELECT * FROM photos WHERE id = :id")
     suspend fun findById(id: Long): PhotoEntity?
 
+    /** 보관함 전체 사진 — 상태·만료 시각과 무관한 '전체 삭제' 대상 조회. */
+    @Query("SELECT * FROM photos ORDER BY expiresAt ASC, capturedAt DESC")
+    suspend fun getAll(): List<PhotoEntity>
+
     @Query("SELECT * FROM photos WHERE id IN (:ids)")
     suspend fun findByIds(ids: List<Long>): List<PhotoEntity>
 
