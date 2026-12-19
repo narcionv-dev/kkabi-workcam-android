@@ -1,0 +1,215 @@
+package com.kkabi.workcam.ui.screens
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kkabi.workcam.BuildConfig
+import com.kkabi.workcam.data.PhotoEntity
+import com.kkabi.workcam.domain.CompressionOption
+import com.kkabi.workcam.domain.formatBytes
+import com.kkabi.workcam.settings.AppSettings
+import com.kkabi.workcam.ui.WorkCamViewModel
+
+@Composable
+fun SettingsScreen(
+    vm: WorkCamViewModel,
+    photos: List<PhotoEntity>,
+    settings: AppSettings,
+    scanning: Boolean
+) {
+    val totalBytes = photos.sumOf { it.sizeBytes }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 24.dp)
+    ) {
+        Text(
+            text = "설정",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard(title = "촬영 화질 (업무 메모용 압축)") {
+            CompressionOption.entries.forEach { option ->
+                val selected = settings.compression == option
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { vm.setCompression(option) }
+                        )
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = selected, onClick = null)
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(option.title, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            option.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "촬영 직후 이 설정으로 압축해 앱 내부에 저장합니다. 갤러리 저장·공유에도 압축된 파일이 쓰입니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "촬영 후 빠른 분류") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("촬영 직후 빠른 분류 카드", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "촬영하면 화면 아래에서 즉시 삭제 / 7일 보관 / 갤러리 / 공유를 바로 고를 수 있습니다. 연속 촬영이 빠르면 꺼 두고 '빠른 분류'에서 한 번에 정리하세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.showQuickClassifyCard,
+                    onCheckedChange = { vm.setShowQuickClassifyCard(it) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "7일 자동 삭제 · 보관함") {
+            Bullet("촬영 즉시 앱 내부 저장소(filesDir/workcam)에 저장되어 공용 갤러리에 노출되지 않습니다.")
+            Bullet("만료 시각(촬영 시각 + 7일)이 지나면 '만료됨' 상태로 바뀌고, 24시간 유예 동안 갤러리 저장·공유·+7일 연장·즉시 삭제를 고를 수 있습니다.")
+            Bullet("유예가 끝나면 원본·썸네일·DB 메타데이터를 함께 자동 삭제합니다.")
+            Bullet("WorkManager 일일 주기 정리 + 앱 실행 시·보관함 진입 시 즉시 만료 스캔(배터리 최적화로 지연돼도 누락 방지).")
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "현재 보관 ${photos.size}장 · ${formatBytes(totalBytes)}",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { vm.runExpiryScan(announce = true) },
+                enabled = !scanning
+            ) {
+                if (scanning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("지금 만료 정리 실행")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "다른 앱으로 사진 공유") {
+            Text(
+                text = "촬영 직후 화면·보관함 상세·다중 선택에서 '공유'를 누르면 다른 앱(카카오톡·메일 등)으로 사진을 바로 보낼 수 있습니다. " +
+                    "갤러리에 저장하지 않은 7일 임시 보관 사진도 FileProvider(content://)로 안전하게 공유되며, 공유해도 앱 내부 원본은 예정대로 7일 후 만료·삭제됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "개인정보 · 백업") {
+            Bullet("android:allowBackup=false, dataExtractionRules 로 앱 데이터를 클라우드 자동 백업·기기 이전에서 제외합니다. 삭제 대상 사진이 백업으로 되살아나지 않습니다.")
+            Bullet("앱을 삭제하면 앱 내부 임시 사진도 함께 사라집니다.")
+            Bullet("갤러리 저장(Pictures/WorkCam)은 사용자가 '갤러리 저장'을 고른 사진만 복사되며, 이후에는 일반 갤러리 사진처럼 다뤄집니다.")
+            Bullet("권한: 카메라(촬영), Android 9 이하 저장소(갤러리 저장 시에만)")
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "앱 정보") {
+            Text(
+                text = "업무용 사진촬영 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = "kkabi-workcam-android · Kotlin · Jetpack Compose · CameraX · Room · WorkManager",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Bullet(text: String) {
+    Row(modifier = Modifier.padding(vertical = 2.dp)) {
+        Text(
+            text = "• ",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}

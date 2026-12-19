@@ -1,0 +1,88 @@
+package com.kkabi.workcam.storage
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
+import java.io.File
+
+/**
+ * '중요(갤러리 저장)' 선택 시에만 공용 갤러리(Pictures/WorkCam)로 복사한다.
+ *
+ * - Android 10(API 29)+ : MediaStore + IS_PENDING, 저장소 권한 불필요.
+ * - Android 8~9(API 26~28) : WRITE_EXTERNAL_STORAGE 필요, Pictures/WorkCam 에 쓴 뒤 미디어 스캔.
+ */
+class GalleryExporter(context: Context) {
+    private val appContext = context.applicationContext
+
+    companion object {
+        const val ALBUM_NAME = "WorkCam"
+        const val MIME_TYPE = "image/jpeg"
+    }
+
+    fun hasPermission(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 성공하면 공용 갤러리 URI, 실패(권한·공간 부족 등)하면 null. */
+    fun export(source: File, displayName: String): Uri? {
+        if (!source.isFile) return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                exportScoped(source, displayName)
+            } else {
+                exportLegacy(source, displayName)
+            }
+        }.getOrNull()
+    }
+
+    private fun exportScoped(source: File, displayName: String): Uri? {
+        val resolver = appContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, MIME_TYPE)
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + File.separator + ALBUM_NAME
+            )
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: return null
+        val copied: Boolean = runCatching {
+            val out = resolver.openOutputStream(uri) ?: return@runCatching false
+            out.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            }
+            true
+        }.getOrDefault(false)
+        if (!copied) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        resolver.update(uri, done, null, null)
+        return uri
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exportLegacy(source: File, displayName: String): Uri? {
+        if (!hasPermission()) return null
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ALBUM_NAME)
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val target = File(dir, displayName)
+        source.copyTo(target, overwrite = true)
+        MediaScannerConnection.scanFile(appContext, arrayOf(target.absolutePath), arrayOf(MIME_TYPE), null)
+        return Uri.fromFile(target)
+    }
+}

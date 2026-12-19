@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    다른 앱 공유(FileProvider) 전용 경로.
+    앱 내부 임시 보관 사진 폴더(filesDir/workcam/)만 노출한다.
+    썸네일·DB·캐시 등 나머지 파일은 노출하지 않는다.
+-->
+<paths>
+    <files-path
+        name="workcam_photos"
+        path="workcam/" />
+</paths>
