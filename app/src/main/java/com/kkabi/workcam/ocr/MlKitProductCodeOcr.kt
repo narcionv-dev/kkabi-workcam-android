@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.kkabi.workcam.domain.ProductCodeParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,37 +14,45 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * ML Kit Text Recognition v2(라틴·숫자 모델 내장) 기반 온디바이스 제품 코드 OCR.
+ * ML Kit Text Recognition v2 한국어 모델(`text-recognition-korean`, 한글+라틴 내장) 기반 온디바이스 OCR.
  *
  * - 모델이 APK 에 함께 들어있어 Play Services·인터넷 연결 없이 기기 안에서만 동작한다.
+ *   한국어 패키지가 라틴 모델도 함께 들어 있어 기존 라틴 단독 의존성은 대체했다(중복 에셋 충돌 방지).
  * - 사진은 최대 2048px 로 표본 추출해 디코딩하고, 처리 뒤 비트맵과 인식기를 바로 해제한다.
- * - 예외는 삼키고 빈 목록을 돌려준다(OCR 은 제안용이라 실패해도 직접 입력은 그대로 가능).
+ * - 취소돼도 ML Kit 작업이 끝난 뒤에 해제하도록 [NonCancellable] 로 한 번 더 기다린다.
+ * - 예외는 삼키고 빈 결과를 돌려준다(OCR 은 제안용이라 실패해도 직접 입력·수동 폴더 저장은 그대로 가능).
  */
 class MlKitProductCodeOcr : ProductCodeOcr {
 
-    override suspend fun suggestCodes(photoFile: File, limit: Int): List<String> =
+    override suspend fun recognize(photoFile: File, codeLimit: Int): OcrTextResult =
         withContext(Dispatchers.IO) {
-            if (!photoFile.isFile || limit <= 0) return@withContext emptyList()
+            if (!photoFile.isFile) return@withContext OcrTextResult()
             val bitmap = decodeSampledBitmap(photoFile, MAX_OCR_DIMENSION)
-                ?: return@withContext emptyList()
+                ?: return@withContext OcrTextResult()
             val recognizer: TextRecognizer =
-                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
             try {
                 val image = InputImage.fromBitmap(bitmap, 0)
                 val task = recognizer.process(image)
                 val result = try {
                     task.await()
                 } catch (e: CancellationException) {
-                    // 다이얼로그가 닫혀 취소돼도 ML Kit 작업이 비트맵을 읽는 중일 수 있으므로,
+                    // 화면이 닫혀 취소돼도 ML Kit 작업이 비트맵을 읽는 중일 수 있으므로,
                     // 작업이 끝난 뒤에 비트맵·인식기를 해제하도록 여기서 한 번 더 기다린다.
                     withContext(NonCancellable) { runCatching { task.await() } }
                     throw e
                 }
-                ProductCodeParser.extractCandidates(result.text, limit)
+                val rawText = result.text.orEmpty()
+                val codes = if (codeLimit > 0) {
+                    ProductCodeParser.extractCandidates(rawText, codeLimit)
+                } else {
+                    emptyList()
+                }
+                OcrTextResult(rawText = rawText, productCodes = codes)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                emptyList()
+                OcrTextResult()
             } finally {
                 runCatching { recognizer.close() }
                 runCatching {

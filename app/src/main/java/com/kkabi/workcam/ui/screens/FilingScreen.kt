@@ -67,8 +67,10 @@ import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.ProductCodeParser
+import com.kkabi.workcam.domain.SelectionPolicy
 import com.kkabi.workcam.ui.WorkCamViewModel
 import com.kkabi.workcam.ui.components.FolderNameDialog
+import com.kkabi.workcam.ui.components.FolderPickerDialog
 import com.kkabi.workcam.ui.components.PhotoImage
 import com.kkabi.workcam.ui.components.ProductCodeBadge
 
@@ -103,6 +105,7 @@ fun FilingScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmDeleteIds by remember { mutableStateOf<List<Long>?>(null) }
+    var moveTargetIds by remember { mutableStateOf<List<Long>?>(null) }
     var showAddFolder by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
@@ -119,9 +122,9 @@ fun FilingScreen(
         )
     }
 
-    LaunchedEffect(visiblePhotos) {
-        val valid = visiblePhotos.map { it.id }.toSet()
-        selectedIds = selectedIds.intersect(valid)
+    LaunchedEffect(visiblePhotos, selectionMode) {
+        if (!selectionMode) return@LaunchedEffect
+        selectedIds = SelectionPolicy.retainVisible(selectedIds, visiblePhotos.map { it.id })
     }
 
     fun exitSelection() {
@@ -253,8 +256,15 @@ fun FilingScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = FilingPolicy.folderKeywordsLabel(selectedFolder.keywords),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    TextButton(onClick = { renameTarget = selectedFolder }) { Text("이름 변경") }
+                    TextButton(onClick = { renameTarget = selectedFolder }) { Text("수정") }
                     if (FilingPolicy.canDeleteFolder(selectedFolder)) {
                         TextButton(
                             onClick = { deleteFolderTarget = selectedFolder },
@@ -273,8 +283,7 @@ fun FilingScreen(
                     .padding(horizontal = 12.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
-                        val visibleIds = visiblePhotos.map { it.id }.toSet()
-                        selectedIds = if (selectedIds.containsAll(visibleIds)) emptySet() else visibleIds
+                        selectedIds = SelectionPolicy.toggleAll(selectedIds, visiblePhotos.map { it.id })
                     }
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -378,7 +387,8 @@ fun FilingScreen(
 
         // 다중 선택 일괄 작업 바
         if (selectionMode) {
-            val selectedPhotos = visiblePhotos.filter { it.id in selectedIds }
+            val selectedVisibleIds = SelectionPolicy.selectedVisible(selectedIds, visiblePhotos.map { it.id }).toSet()
+            val selectedPhotos = visiblePhotos.filter { it.id in selectedVisibleIds }
             FilingSelectionBar(
                 enabled = selectedPhotos.isNotEmpty(),
                 onShare = {
@@ -389,6 +399,7 @@ fun FilingScreen(
                     onExport(selectedPhotos.map { it.id })
                     exitSelection()
                 },
+                onMove = { moveTargetIds = selectedPhotos.map { it.id } },
                 onDelete = { confirmDeleteIds = selectedPhotos.map { it.id } }
             )
         }
@@ -421,32 +432,58 @@ fun FilingScreen(
         )
     }
 
-    // 새 폴더 추가
+    // 다른 폴더로 이동(재분류) — 자동 분류 추천 포함
+    val moveTargets = moveTargetIds
+    if (moveTargets != null) {
+        FolderPickerDialog(
+            vm = vm,
+            photoIds = moveTargets,
+            folders = folders,
+            folderCounts = folderCounts,
+            title = FilingPolicy.movePickerTitle(moveTargets.size),
+            moveMode = true,
+            onDismiss = { moveTargetIds = null },
+            onPickFolder = { folder, code ->
+                moveTargetIds = null
+                vm.filePhotos(moveTargets, folder.id, code)
+                exitSelection()
+            },
+            onCreateFolderAndFile = { name, code, keywords ->
+                moveTargetIds = null
+                vm.createFolderAndFile(name, moveTargets, code, keywords)
+                exitSelection()
+            }
+        )
+    }
+
+    // 새 폴더 추가 — 이름과 자동 분류 키워드 입력
     if (showAddFolder) {
         FolderNameDialog(
             title = FilingPolicy.addFolderDialogTitle(),
             initialName = "",
+            initialKeywords = "",
             confirmLabel = "만들기",
             otherNames = folders.map { it.name },
             onDismiss = { showAddFolder = false },
-            onConfirm = { name ->
-                vm.addFolder(name)
+            onConfirm = { name, keywords ->
+                vm.addFolder(name, keywords)
                 showAddFolder = false
             }
         )
     }
 
-    // 폴더 이름 변경
+    // 폴더 이름·자동 분류 키워드 수정
     val renaming = renameTarget
     if (renaming != null) {
         FolderNameDialog(
-            title = FilingPolicy.renameFolderDialogTitle(),
+            title = FilingPolicy.updateFolderDialogTitle(),
             initialName = renaming.name,
-            confirmLabel = "변경",
+            initialKeywords = renaming.keywords,
+            confirmLabel = "저장",
             otherNames = folders.filter { it.id != renaming.id }.map { it.name },
             onDismiss = { renameTarget = null },
-            onConfirm = { name ->
-                vm.renameFolder(renaming.id, name)
+            onConfirm = { name, keywords ->
+                vm.updateFolder(renaming.id, name, keywords)
                 renameTarget = null
             }
         )
@@ -564,6 +601,7 @@ private fun FilingSelectionBar(
     enabled: Boolean,
     onShare: () -> Unit,
     onGallery: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -600,6 +638,20 @@ private fun FilingSelectionBar(
                 enabled = enabled,
                 tint = MaterialTheme.colorScheme.secondary,
                 onClick = onGallery,
+                modifier = Modifier.weight(1f)
+            )
+            BarAction(
+                label = "이동",
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_folder),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                enabled = enabled,
+                tint = MaterialTheme.colorScheme.tertiary,
+                onClick = onMove,
                 modifier = Modifier.weight(1f)
             )
             BarAction(

@@ -166,7 +166,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(10.dp))
         SectionCard(title = "제품 코드 (품번·모델코드)") {
             Text(
-                text = "「폴더 저장」 다이얼로그나 사진 상세에서 제품 코드를 직접 입력·수정할 수 있습니다. 사진에 글자가 있으면 기기 안에서만 동작하는 온디바이스 OCR(ML Kit, Play Services·인터넷 불필요)이 코드 후보를 읽어 제안 칩으로 보여 줍니다. " +
+                text = "「폴더 저장」 다이얼로그나 사진 상세에서 제품 코드를 직접 입력·수정할 수 있습니다. 사진에 글자가 있으면 기기 안에서만 동작하는 온디바이스 한국어 OCR(ML Kit 한글+라틴 모델 내장, Play Services·인터넷 불필요)이 코드 후보를 읽어 제안 칩으로 보여 줍니다. " +
                     "저장된 코드는 파일링 폴더 그리드와 사진 상세에 모노스페이스 배지로 따로 보이고, 파일링 공간의 검색칸에서 코드로 바로 찾을 수 있습니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -174,11 +174,19 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(10.dp))
+        SectionCard(title = "자동 폴더 분류 추천") {
+            Bullet("사진에서 온디바이스 한국어 OCR 로 글자를 읽고, 각 폴더에 설정한 자동 분류 키워드와 비교해 가장 잘 맞는 폴더를 추천합니다(영문 대소문자·구두점 변형 무시, 단어/접두사/부분 일치).")
+            Bullet("촬영 직후 빠른 분류 카드(1장·연속 촬영 N장), 폴더 저장·이동 다이얼로그, 사진 상세에서 📁 추천: [폴더명] 을 탭 1번으로 바로 저장·이동하고 OCR 제품 코드 후보도 함께 채웁니다.")
+            Bullet("파일링(폴더) 화면의 폴더 수정에서 쉼표로 구분한 키워드를 자유롭게 추가·변경할 수 있고, 폴더를 삭제하거나 새 폴더에 키워드를 넣을 수도 있습니다.")
+            Bullet("처음 설치·업데이트 때 영문 중심 안경원 실무 예시 프리셋(안경테 · 렌즈·봉투 · 영수증·서류)이 기본 폴더와 충돌 없이 추가되며, 언제든 수정·삭제할 수 있습니다.")
+        }
+
+        Spacer(Modifier.height(10.dp))
         SectionCard(title = "개인정보 · 백업") {
             Bullet("android:allowBackup=false, dataExtractionRules 로 앱 데이터를 클라우드 자동 백업·기기 이전에서 제외합니다. 삭제 대상 사진이 백업으로 되살아나지 않습니다.")
             Bullet("앱을 삭제하면 앱 내부 사진(임시 보관·파일링 모두)도 함께 사라집니다.")
             Bullet("갤러리 저장(Pictures/WorkCam)은 사용자가 '갤러리 저장'을 고른 사진만 복사되며, 이후에는 일반 갤러리 사진처럼 다뤄집니다.")
-            Bullet("제품 코드 OCR 은 기기 안에서만 동작하며 사진·텍스트를 외부로 보내지 않습니다.")
+            Bullet("한국어 OCR·자동 폴더 분류는 기기 안에서만 동작하며 사진·텍스트를 외부로 보내지 않습니다.")
             Bullet("권한: 카메라(촬영), Android 9 이하 저장소(갤러리 저장 시에만)")
         }
 

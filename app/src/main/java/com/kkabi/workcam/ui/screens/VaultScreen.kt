@@ -59,6 +59,7 @@ import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.PhotoNaming
+import com.kkabi.workcam.domain.SelectionPolicy
 import com.kkabi.workcam.domain.formatBytes
 import com.kkabi.workcam.domain.formatRemainingShort
 import com.kkabi.workcam.ui.WorkCamViewModel
@@ -167,9 +168,10 @@ fun VaultScreen(
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var fileTargetIds by remember { mutableStateOf<List<Long>?>(null) }
 
-    LaunchedEffect(photos) {
-        val valid = photos.map { it.id }.toSet()
-        selectedIds = selectedIds.intersect(valid)
+    // 필터·탭·사진 목록이 바뀌면 화면에 보이지 않는 선택 ID 는 남기지 않는다(현재 보이는 목록과 교집합 유지).
+    LaunchedEffect(visible, selectionMode) {
+        if (!selectionMode) return@LaunchedEffect
+        selectedIds = SelectionPolicy.retainVisible(selectedIds, visible.map { it.id })
     }
 
     // 전체 삭제 확인 중 보관함이 비게 되면(자동 정리·다른 삭제) 다이얼로그를 닫는다.
@@ -228,8 +230,14 @@ fun VaultScreen(
             }
         }
 
-        // 임시 보관(7일) ↔ 파일링(폴더) 공간 전환 탭
-        VaultSpaceTabs(selected = space, onSelect = onSpaceChange)
+        // 임시 보관(7일) ↔ 파일링(폴더) 공간 전환 탭 — 선택 중 공간을 바꾸면 다중 선택을 닫는다.
+        VaultSpaceTabs(
+            selected = space,
+            onSelect = {
+                if (selectionMode) exitSelection()
+                onSpaceChange(it)
+            }
+        )
 
         // 다중 선택 헤더
         if (selectionMode) {
@@ -239,8 +247,7 @@ fun VaultScreen(
                     .padding(horizontal = 12.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
-                        val visibleIds = visible.map { it.id }.toSet()
-                        selectedIds = if (selectedIds.containsAll(visibleIds)) emptySet() else visibleIds
+                        selectedIds = SelectionPolicy.toggleAll(selectedIds, visible.map { it.id })
                     }
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -390,9 +397,10 @@ fun VaultScreen(
             }
         }
 
-        // 다중 선택 일괄 분류 바
+        // 다중 선택 일괄 분류 바 — 화면에 보이는 목록에서 선택된 사진만 대상으로 한다.
         if (selectionMode) {
-            val selectedPhotos = photos.filter { it.id in selectedIds }
+            val selectedVisibleIds = SelectionPolicy.selectedVisible(selectedIds, visible.map { it.id }).toSet()
+            val selectedPhotos = visible.filter { it.id in selectedVisibleIds }
             val allPending = selectedPhotos.isNotEmpty() && selectedPhotos.all { it.state == PhotoStatus.PENDING }
             SelectionActionBar(
                 enabled = selectedPhotos.isNotEmpty(),
@@ -483,9 +491,9 @@ fun VaultScreen(
                 vm.filePhotos(fileTargets, folder.id, code)
                 exitSelection()
             },
-            onCreateFolderAndFile = { name, code ->
+            onCreateFolderAndFile = { name, code, keywords ->
                 fileTargetIds = null
-                vm.createFolderAndFile(name, fileTargets, code)
+                vm.createFolderAndFile(name, fileTargets, code, keywords)
                 exitSelection()
             }
         )
