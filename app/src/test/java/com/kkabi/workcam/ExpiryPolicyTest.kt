@@ -93,4 +93,38 @@ class ExpiryPolicyTest {
         assertEquals("2일", formatRemainingShort(48 * hour))
         assertEquals("1.5일", formatRemainingShort(36 * hour))
     }
+
+    @Test
+    fun filingPhoto_isNeverExpirySubjectEvenWithOldExpiresAt() {
+        val expiresAt = capturedAt + 7 * day
+        // 임시 보관함(folderId == null) + 만료 시각 있음 → 만료 대상
+        assertTrue(ExpiryPolicy.isExpirySubject(folderId = null, expiresAt = expiresAt))
+        // 파일링(folderId != null) → 만료 시각이 남아 있더라도 절대 만료 대상이 아니다
+        assertFalse(ExpiryPolicy.isExpirySubject(folderId = 1L, expiresAt = expiresAt))
+        assertFalse(ExpiryPolicy.isExpirySubject(folderId = 99L, expiresAt = expiresAt))
+        assertTrue(ExpiryPolicy.isFiled(1L))
+        assertFalse(ExpiryPolicy.isFiled(null))
+    }
+
+    @Test
+    fun permanentPhoto_hasNoExpiry_andIsNeverPurged() {
+        assertEquals(null, ExpiryPolicy.expiresAtForFiling())
+        assertTrue(ExpiryPolicy.isPermanent(null))
+        assertFalse(ExpiryPolicy.isPermanent(capturedAt + day))
+        assertFalse("만기 없음(null)은 만료 대상이 아니다", ExpiryPolicy.isExpirySubject(null, null))
+        assertFalse(ExpiryPolicy.isExpired(null, capturedAt + 100 * day))
+        assertFalse(ExpiryPolicy.isExpiringSoon(null, capturedAt))
+        assertFalse(ExpiryPolicy.isPurgeDue(null, capturedAt, capturedAt + 100 * day))
+        assertEquals(0, ExpiryPolicy.remainingDays(null, capturedAt))
+        assertEquals("영구", ExpiryPolicy.dayLabel(null, capturedAt))
+    }
+
+    @Test
+    fun filedPhoto_purgeDueIsFalse_evenWhenGraceWouldHaveEnded() {
+        // 만료 시각이 10일 지나고 유예도 끝났지만, 임시보관(folderId=null) 필터를 통과한 사진만 지운다.
+        // 정책 함수 자체도 null 만료 시각을 절대 삭제 대상으로 보지 않는다.
+        val oldExpiresAt = capturedAt
+        assertTrue(ExpiryPolicy.isPurgeDue(oldExpiresAt, capturedAt, capturedAt + 2 * day))
+        assertFalse(ExpiryPolicy.isPurgeDue(null, capturedAt, capturedAt + 2 * day))
+    }
 }

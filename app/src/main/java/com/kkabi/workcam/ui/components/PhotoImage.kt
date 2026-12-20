@@ -1,5 +1,6 @@
 package com.kkabi.workcam.ui.components
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** 파일 경로에서 축소 디코딩한 이미지를 보여준다. 사진이 없으면 자리표시자를 그린다. */
+@SuppressLint("ProduceStateDoesNotAssignValue") // producer 안에서 value 를 할당한다(Compose lint 오탐)
 @Composable
 fun PhotoImage(
     path: String?,

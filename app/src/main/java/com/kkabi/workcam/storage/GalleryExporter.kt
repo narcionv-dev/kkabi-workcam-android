@@ -14,8 +14,8 @@ import java.io.File
 
 /** PhotoRepository 가 의존하는 갤러리 내보내기 계약 — 단위 테스트에서는 가짜 구현으로 대체한다. */
 interface GalleryExport {
-    /** 성공하면 공용 갤러리 URI, 실패(권한·공간 부족 등)하면 null. */
-    fun export(source: File, displayName: String): Uri?
+    /** 공용 갤러리로 복사에 성공하면 true, 실패(권한·공간 부족 등)하면 false. */
+    fun export(source: File, displayName: String): Boolean
 }
 
 /**
@@ -40,15 +40,15 @@ class GalleryExporter(context: Context) : GalleryExport {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    override fun export(source: File, displayName: String): Uri? {
-        if (!source.isFile) return null
+    override fun export(source: File, displayName: String): Boolean {
+        if (!source.isFile) return false
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 exportScoped(source, displayName)
             } else {
                 exportLegacy(source, displayName)
             }
-        }.getOrNull()
+        }.getOrNull() != null
     }
 
     private fun exportScoped(source: File, displayName: String): Uri? {

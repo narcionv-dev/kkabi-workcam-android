@@ -1,17 +1,10 @@
 package com.kkabi.workcam
 
-import android.net.Uri
-import com.kkabi.workcam.data.PhotoDao
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoRepository
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.ExpiryPolicy
-import com.kkabi.workcam.storage.GalleryExport
-import com.kkabi.workcam.storage.PhotoFiles
-import com.kkabi.workcam.storage.PhotoStore
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,7 +71,7 @@ class PhotoRepositoryDeleteAllTest {
         val dao = FakePhotoDao(photos)
         val files = FakePhotoFiles(root)
         val gallery = FakeGalleryExport()
-        val repository = PhotoRepository(dao, files, gallery, clock = { now })
+        val repository = PhotoRepository(dao, FakeFilingFolderDao(), files, gallery, clock = { now })
 
         val deleted = repository.deleteAllPhotos()
 
@@ -102,7 +95,7 @@ class PhotoRepositoryDeleteAllTest {
         val root = tempFolder.newFolder("workcam-empty")
         val dao = FakePhotoDao(emptyList())
         val files = FakePhotoFiles(root)
-        val repository = PhotoRepository(dao, files, FakeGalleryExport(), clock = { now })
+        val repository = PhotoRepository(dao, FakeFilingFolderDao(), files, FakeGalleryExport(), clock = { now })
 
         val deleted = repository.deleteAllPhotos()
 
@@ -118,7 +111,7 @@ class PhotoRepositoryDeleteAllTest {
         seedFiles(root, photos)
         val dao = FakePhotoDao(photos)
         val files = FakePhotoFiles(root)
-        val repository = PhotoRepository(dao, files, FakeGalleryExport(), clock = { now })
+        val repository = PhotoRepository(dao, FakeFilingFolderDao(), files, FakeGalleryExport(), clock = { now })
 
         assertEquals(2, repository.deletePhotos(listOf(2L, 4L)))
         assertEquals(3, dao.remainingIds().size)
@@ -139,7 +132,7 @@ class PhotoRepositoryDeleteAllTest {
         seedFiles(root, photos)
         val dao = FakePhotoDao(photos)
         val files = FakePhotoFiles(root)
-        val repository = PhotoRepository(dao, files, FakeGalleryExport(), clock = { now })
+        val repository = PhotoRepository(dao, FakeFilingFolderDao(), files, FakeGalleryExport(), clock = { now })
 
         assertEquals(1, repository.deletePhotos(listOf(3L)))
 
@@ -156,81 +149,10 @@ class PhotoRepositoryDeleteAllTest {
         seedFiles(root, photos)
         val dao = FakePhotoDao(photos)
         val files = FakePhotoFiles(root)
-        val repository = PhotoRepository(dao, files, FakeGalleryExport(), clock = { now })
+        val repository = PhotoRepository(dao, FakeFilingFolderDao(), files, FakeGalleryExport(), clock = { now })
 
         assertEquals(0, repository.deletePhotos(emptyList()))
         assertTrue(files.deletedPhotos.isEmpty())
         assertEquals(5, dao.remainingIds().size)
-    }
-}
-
-private class FakePhotoDao(initial: List<PhotoEntity>) : PhotoDao {
-    private val rows = linkedMapOf<Long, PhotoEntity>().apply { initial.forEach { put(it.id, it) } }
-    private val flow = MutableStateFlow(initial)
-    val deletedIds = mutableListOf<Long>()
-
-    fun remainingIds(): List<Long> = rows.keys.toList()
-
-    override fun observeAll(): Flow<List<PhotoEntity>> = flow
-
-    override suspend fun findById(id: Long): PhotoEntity? = rows[id]
-
-    override suspend fun getAll(): List<PhotoEntity> = rows.values.sortedWith(compareBy { it.expiresAt })
-
-    override suspend fun findByIds(ids: List<Long>): List<PhotoEntity> = ids.mapNotNull { rows[it] }
-
-    override suspend fun getByStatus(status: String): List<PhotoEntity> =
-        rows.values.filter { it.status == status }
-
-    override suspend fun findDueForExpiry(now: Long): List<PhotoEntity> =
-        rows.values.filter { it.status != PhotoStatus.EXPIRED.name && it.expiresAt <= now }
-
-    override suspend fun insert(photo: PhotoEntity): Long {
-        val id = if (photo.id != 0L) photo.id else (rows.keys.maxOrNull() ?: 0L) + 1
-        rows[id] = photo.copy(id = id)
-        return id
-    }
-
-    override suspend fun update(photo: PhotoEntity) {
-        rows[photo.id] = photo
-    }
-
-    override suspend fun updateStatus(ids: List<Long>, status: String, expiredAt: Long?) {
-        ids.forEach { id -> rows[id]?.let { rows[id] = it.copy(status = status, expiredAt = expiredAt) } }
-    }
-
-    override suspend fun deleteById(id: Long) {
-        rows.remove(id)
-        deletedIds += id
-    }
-
-    override suspend fun deleteByIds(ids: List<Long>) {
-        ids.forEach { deleteById(it) }
-    }
-}
-
-private class FakePhotoFiles(private val root: File) : PhotoFiles {
-    val deletedPhotos = mutableListOf<PhotoEntity>()
-
-    override fun processCaptured(
-        rawFile: File,
-        option: CompressionOption,
-        capturedAt: Long
-    ): PhotoStore.ProcessedPhoto = error("삭제 테스트에서는 processCaptured 를 쓰지 않는다")
-
-    override fun photoFile(photo: PhotoEntity): File = File(root, photo.fileName)
-
-    override fun deleteFiles(photo: PhotoEntity) {
-        deletedPhotos += photo
-        File(root, photo.fileName).delete()
-        File(root, photo.thumbName).delete()
-    }
-}
-
-private class FakeGalleryExport : GalleryExport {
-    var calls = 0
-    override fun export(source: File, displayName: String): Uri? {
-        calls++
-        return null
     }
 }

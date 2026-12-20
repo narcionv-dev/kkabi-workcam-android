@@ -167,6 +167,9 @@ dependencies {
     // EXIF 회전 보정
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
+    // 온디바이스 제품 코드 OCR — 모델 내장(Play Services·인터넷 불필요), 위험 권한 추가 없음
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

@@ -34,10 +34,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.ui.screens.CameraScreen
+import com.kkabi.workcam.ui.screens.FilingScreen
 import com.kkabi.workcam.ui.screens.PhotoDetailScreen
 import com.kkabi.workcam.ui.screens.SettingsScreen
 import com.kkabi.workcam.ui.screens.VaultFilter
 import com.kkabi.workcam.ui.screens.VaultScreen
+import com.kkabi.workcam.ui.screens.VaultSpace
 
 enum class MainTab(val label: String) {
     CAMERA("촬영"),
@@ -48,6 +50,8 @@ enum class MainTab(val label: String) {
 @Composable
 fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
     val photos by vm.photos.collectAsStateWithLifecycle()
+    val filedPhotos by vm.filedPhotos.collectAsStateWithLifecycle()
+    val folders by vm.folders.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val sessionCaptured by vm.sessionCaptured.collectAsStateWithLifecycle()
     val sessionCapturedIds by vm.sessionCapturedIds.collectAsStateWithLifecycle()
@@ -56,6 +60,7 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
 
     var tab by rememberSaveable { mutableStateOf(MainTab.CAMERA) }
     var vaultFilter by rememberSaveable { mutableStateOf(VaultFilter.ALL) }
+    var vaultSpace by rememberSaveable { mutableStateOf(VaultSpace.TEMP) }
     var detailPhotoId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -94,9 +99,12 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
         }
     }
 
-    val detailPhoto = detailPhotoId?.let { id -> photos.firstOrNull { it.id == id } }
+    val detailPhoto = detailPhotoId?.let { id ->
+        photos.firstOrNull { it.id == id } ?: filedPhotos.firstOrNull { it.id == id }
+    }
     val pendingCount = photos.count { it.state == PhotoStatus.PENDING }
     val vaultCount = photos.size
+    val folderCounts = folderCountsByFolder(filedPhotos)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -149,6 +157,8 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
                 detailPhoto != null -> PhotoDetailScreen(
                     vm = vm,
                     photo = detailPhoto,
+                    folders = folders,
+                    folderCounts = folderCounts,
                     onClose = { detailPhotoId = null },
                     onExport = requestGalleryExport
                 )
@@ -158,24 +168,45 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
                     sessionCapturedIds = sessionCapturedIds,
                     settings = settings,
                     pendingCount = pendingCount,
+                    folders = folders,
+                    folderCounts = folderCounts,
                     onOpenPending = {
                         vaultFilter = VaultFilter.PENDING
+                        vaultSpace = VaultSpace.TEMP
                         tab = MainTab.VAULT
                     },
                     onOpenVault = { tab = MainTab.VAULT },
                     onExport = requestGalleryExport
                 )
-                tab == MainTab.VAULT -> VaultScreen(
-                    vm = vm,
-                    photos = photos,
-                    filter = vaultFilter,
-                    onFilterChange = { vaultFilter = it },
-                    onOpenDetail = { detailPhotoId = it.id },
-                    onExport = requestGalleryExport
-                )
+                tab == MainTab.VAULT -> if (vaultSpace == VaultSpace.FILING) {
+                    FilingScreen(
+                        vm = vm,
+                        folders = folders,
+                        filedPhotos = filedPhotos,
+                        folderCounts = folderCounts,
+                        space = vaultSpace,
+                        onSpaceChange = { vaultSpace = it },
+                        onOpenDetail = { detailPhotoId = it.id },
+                        onExport = requestGalleryExport
+                    )
+                } else {
+                    VaultScreen(
+                        vm = vm,
+                        photos = photos,
+                        folders = folders,
+                        folderCounts = folderCounts,
+                        filter = vaultFilter,
+                        onFilterChange = { vaultFilter = it },
+                        onOpenDetail = { detailPhotoId = it.id },
+                        onExport = requestGalleryExport,
+                        space = vaultSpace,
+                        onSpaceChange = { vaultSpace = it }
+                    )
+                }
                 else -> SettingsScreen(
                     vm = vm,
                     photos = photos,
+                    filedPhotos = filedPhotos,
                     settings = settings,
                     scanning = scanning
                 )
@@ -183,3 +214,6 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
         }
     }
 }
+
+private fun folderCountsByFolder(photos: List<com.kkabi.workcam.data.PhotoEntity>): Map<Long, Int> =
+    photos.groupingBy { it.folderId ?: 0L }.eachCount()
