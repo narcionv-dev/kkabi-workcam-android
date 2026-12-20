@@ -22,19 +22,23 @@ class DeleteAllPolicyTest {
     private fun photo(
         id: Long,
         status: PhotoStatus,
-        expiresAt: Long,
-        expiredAt: Long? = null
+        expiresAt: Long?,
+        expiredAt: Long? = null,
+        folderId: Long? = null,
+        productCode: String? = null
     ) = PhotoEntity(
         id = id,
         fileName = "IMG_$id.jpg",
         thumbName = "IMG_$id.thumb.jpg",
-        capturedAt = expiresAt - 7 * day,
+        capturedAt = (expiresAt ?: now) - 7 * day,
         expiresAt = expiresAt,
         status = status.name,
         expiredAt = expiredAt,
         width = 1600,
         height = 1200,
-        sizeBytes = 100_000L
+        sizeBytes = 100_000L,
+        folderId = folderId,
+        productCode = productCode
     )
 
     @Test
@@ -45,11 +49,14 @@ class DeleteAllPolicyTest {
     }
 
     @Test
-    fun targetStatuses_coverEveryPhotoStatus() {
-        assertEquals(PhotoStatus.entries.toSet(), DeleteAllPolicy.targetStatuses)
+    fun targetStatuses_coverEveryTempVaultStatus_excludingFiled() {
         assertEquals(
             setOf(PhotoStatus.PENDING, PhotoStatus.TEMP, PhotoStatus.EXPIRED),
             DeleteAllPolicy.targetStatuses
+        )
+        assertFalse(
+            "파일링(FILED) 상태는 임시보관 전체 삭제 대상이 아니다",
+            PhotoStatus.FILED in DeleteAllPolicy.targetStatuses
         )
     }
 
@@ -63,6 +70,18 @@ class DeleteAllPolicyTest {
             photo(5, PhotoStatus.EXPIRED, expiresAt = now - 3 * day, expiredAt = now - 3 * day)
         )
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L), DeleteAllPolicy.targetIds(photos))
+    }
+
+    @Test
+    fun targetIds_neverIncludeFiledPhotos() {
+        // 파일링 사진은 만기 없음(expiresAt=null, folderId!=null, FILED)이라 어떤 경우에도 대상이 아니다.
+        val photos = listOf(
+            photo(1, PhotoStatus.TEMP, expiresAt = now + 3 * day),
+            photo(2, PhotoStatus.FILED, expiresAt = null, folderId = 1L, productCode = "RB5154"),
+            // 혹시 예전 데이터처럼 남아 있어도 folderId 가 있으면 제외한다.
+            photo(3, PhotoStatus.EXPIRED, expiresAt = now - day, folderId = 2L)
+        )
+        assertEquals(listOf(1L), DeleteAllPolicy.targetIds(photos))
     }
 
     @Test
@@ -82,6 +101,7 @@ class DeleteAllPolicyTest {
         assertTrue(message.contains("7장"))
         assertTrue(message.contains("만료·상태와 관계없이"))
         assertTrue(message.contains("되돌릴 수 없습니다"))
+        assertTrue(message.contains("파일링(폴더)에 저장한 사진"))
         assertTrue(message.contains("갤러리에 저장해 보관함에서 빠진 사진은 그대로 남습니다"))
     }
 

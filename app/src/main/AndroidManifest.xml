@@ -14,6 +14,13 @@
         android:name="android.permission.FOREGROUND_SERVICE"
         tools:node="remove" />
 
+    <!-- ML Kit 라이브러리가 합쳐 넣는 INTERNET 권한을 걷어낸다.
+         제품 코드 OCR 은 모델이 APK 에 내장된 온디바이스 인식이라 인터넷이 필요 없고,
+         이 앱은 사진·텍스트를 외부로 보내지 않는다(권한 추가 0건 유지). -->
+    <uses-permission
+        android:name="android.permission.INTERNET"
+        tools:node="remove" />
+
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="true" />

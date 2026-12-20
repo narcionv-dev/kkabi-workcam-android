@@ -17,7 +17,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -75,12 +76,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kkabi.workcam.R
+import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.CaptureSessionPolicy
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.settings.AppSettings
 import com.kkabi.workcam.ui.WorkCamViewModel
+import com.kkabi.workcam.ui.components.FolderPickerDialog
 import com.kkabi.workcam.ui.components.PhotoImage
 
 /**
@@ -97,6 +100,8 @@ fun CameraScreen(
     sessionCapturedIds: List<Long>,
     settings: AppSettings,
     pendingCount: Int,
+    folders: List<FilingFolderEntity>,
+    folderCounts: Map<Long, Int>,
     onOpenPending: () -> Unit,
     onOpenVault: () -> Unit,
     onExport: (List<Long>) -> Unit
@@ -141,6 +146,8 @@ fun CameraScreen(
             sessionCapturedIds = sessionCapturedIds,
             settings = settings,
             pendingCount = pendingCount,
+            folders = folders,
+            folderCounts = folderCounts,
             onOpenPending = onOpenPending,
             onOpenVault = onOpenVault,
             onExport = onExport
@@ -210,6 +217,8 @@ private fun CameraContent(
     sessionCapturedIds: List<Long>,
     settings: AppSettings,
     pendingCount: Int,
+    folders: List<FilingFolderEntity>,
+    folderCounts: Map<Long, Int>,
     onOpenPending: () -> Unit,
     onOpenVault: () -> Unit,
     onExport: (List<Long>) -> Unit
@@ -396,6 +405,8 @@ private fun CameraContent(
                     vm = vm,
                     photos = sessionCaptured,
                     sessionIds = sessionCapturedIds,
+                    folders = folders,
+                    folderCounts = folderCounts,
                     onExport = onExport,
                     onDismiss = { vm.dismissQuickCard() }
                 )
@@ -516,6 +527,8 @@ private fun QuickCaptureCard(
     vm: WorkCamViewModel,
     photos: List<PhotoEntity>,
     sessionIds: List<Long>,
+    folders: List<FilingFolderEntity>,
+    folderCounts: Map<Long, Int>,
     onExport: (List<Long>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -524,10 +537,12 @@ private fun QuickCaptureCard(
     val actionsIds = sessionIds.ifEmpty { photos.map { it.id } }
     val batchLabel = CaptureSessionPolicy.batchLabel(photos.size)
     val now = System.currentTimeMillis()
-    val stripScroll = rememberScrollState()
-    // 연속 촬영으로 장수가 늘면 최신 썸네일이 보이도록 스트립 끝으로 스크롤한다.
-    LaunchedEffect(photos.size, stripScroll.maxValue) {
-        if (photos.size >= 2) stripScroll.animateScrollTo(stripScroll.maxValue)
+    val latestExpiryLabel = latest.expiresAt?.let { PhotoNaming.formatDateTime(it) } ?: "만기 없음"
+    val stripState = rememberLazyListState()
+    var showFolderPicker by remember { mutableStateOf(false) }
+    // 연속 촬영으로 장수가 늘면 최신 썸네일이 보이도록 LazyRow 스트립 끝으로 스크롤한다.
+    LaunchedEffect(photos.size) {
+        if (photos.size >= 2) stripState.animateScrollToItem(photos.lastIndex)
     }
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -563,7 +578,7 @@ private fun QuickCaptureCard(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "최근 사진 만료 예정 ${PhotoNaming.formatDateTime(latest.expiresAt)}",
+                            text = "최근 사진 만료 예정 $latestExpiryLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -576,7 +591,7 @@ private fun QuickCaptureCard(
                         )
                         Text(
                             text = "${ExpiryPolicy.dayLabel(latest.expiresAt, now)} · " +
-                                "만료 예정 ${PhotoNaming.formatDateTime(latest.expiresAt)}",
+                                "만료 예정 $latestExpiryLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -593,13 +608,12 @@ private fun QuickCaptureCard(
             }
             if (photos.size >= 2) {
                 Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(stripScroll),
+                LazyRow(
+                    state = stripState,
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    photos.forEach { photo ->
+                    items(photos, key = { it.id }) { photo ->
                         Box {
                             PhotoImage(
                                 path = vm.photoStore.thumbFile(photo).absolutePath,
@@ -636,14 +650,15 @@ private fun QuickCaptureCard(
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 QuickAction(
                     icon = { tint ->
                         Icon(Icons.Filled.Delete, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                     },
                     label = "즉시 삭제",
-                    tint = MaterialTheme.colorScheme.error
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f)
                 ) { vm.deletePhotos(actionsIds) }
 
                 QuickAction(
@@ -651,7 +666,8 @@ private fun QuickCaptureCard(
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                     },
                     label = "7일 보관",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
                 ) { vm.confirmKeep(actionsIds) }
 
                 QuickAction(
@@ -664,18 +680,54 @@ private fun QuickCaptureCard(
                         )
                     },
                     label = "갤러리",
-                    tint = MaterialTheme.colorScheme.secondary
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f)
                 ) { onExport(actionsIds) }
+
+                QuickAction(
+                    icon = { tint ->
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder),
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = "폴더 저장",
+                    tint = Color(0xFFC4B5FD),
+                    modifier = Modifier.weight(1f)
+                ) { showFolderPicker = true }
 
                 QuickAction(
                     icon = { tint ->
                         Icon(Icons.Filled.Share, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                     },
                     label = CaptureSessionPolicy.shareLabel(photos.size),
-                    tint = Color(0xFF93C5FD)
+                    tint = Color(0xFF93C5FD),
+                    modifier = Modifier.weight(1f)
                 ) { vm.sharePhotos(context, actionsIds) }
             }
         }
+    }
+
+    // 📁 폴더 저장 — 폴더 선택(또는 즉석 새 폴더) + 제품 코드 입력·OCR 제안
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            vm = vm,
+            photoIds = actionsIds,
+            folders = folders,
+            folderCounts = folderCounts,
+            initialCode = latest.productCode,
+            onDismiss = { showFolderPicker = false },
+            onPickFolder = { folder, code ->
+                showFolderPicker = false
+                vm.filePhotos(actionsIds, folder.id, code)
+            },
+            onCreateFolderAndFile = { name, code ->
+                showFolderPicker = false
+                vm.createFolderAndFile(name, actionsIds, code)
+            }
+        )
     }
 }
 
@@ -684,13 +736,14 @@ private fun QuickAction(
     icon: @Composable (Color) -> Unit,
     label: String,
     tint: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         icon(tint)
@@ -698,7 +751,8 @@ private fun QuickAction(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
         )
     }
 }

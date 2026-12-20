@@ -41,10 +41,12 @@ import com.kkabi.workcam.ui.WorkCamViewModel
 fun SettingsScreen(
     vm: WorkCamViewModel,
     photos: List<PhotoEntity>,
+    filedPhotos: List<PhotoEntity>,
     settings: AppSettings,
     scanning: Boolean
 ) {
     val totalBytes = photos.sumOf { it.sizeBytes }
+    val filedBytes = filedPhotos.sumOf { it.sizeBytes }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -100,7 +102,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("촬영 직후 빠른 분류 카드", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "촬영하면 화면 아래에서 즉시 삭제 / 7일 보관 / 갤러리 / 공유를 바로 고를 수 있습니다. 연속 촬영이 빠르면 꺼 두고 '빠른 분류'에서 한 번에 정리하세요.",
+                        "촬영하면 화면 아래에서 즉시 삭제 / 7일 보관 / 갤러리 / 폴더 저장 / 공유를 바로 고를 수 있습니다. 연속 촬영이 빠르면 꺼 두고 '빠른 분류'에서 한 번에 정리하세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -118,10 +120,16 @@ fun SettingsScreen(
             Bullet("촬영 즉시 앱 내부 저장소(filesDir/workcam)에 저장되어 공용 갤러리에 노출되지 않습니다.")
             Bullet("만료 시각(촬영 시각 + 7일)이 지나면 '만료됨' 상태로 바뀌고, 24시간 유예 동안 갤러리 저장·공유·+7일 연장·즉시 삭제를 고를 수 있습니다.")
             Bullet("유예가 끝나면 원본·썸네일·DB 메타데이터를 함께 자동 삭제합니다.")
+            Bullet("「파일링(폴더)」에 저장한 사진은 만기 없는 영구 보관으로, 만료 스캔·자동 삭제·임시보관 전체 삭제에서 항상 제외됩니다.")
             Bullet("WorkManager 일일 주기 정리 + 앱 실행 시·보관함 진입 시 즉시 만료 스캔(배터리 최적화로 지연돼도 누락 방지).")
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "현재 보관 ${photos.size}장 · ${formatBytes(totalBytes)}",
+                text = "현재 임시 보관 ${photos.size}장 · ${formatBytes(totalBytes)}",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "파일링 ${filedPhotos.size}장 · ${formatBytes(filedBytes)} (만기 없음)",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -147,8 +155,19 @@ fun SettingsScreen(
         Spacer(Modifier.height(10.dp))
         SectionCard(title = "다른 앱으로 사진 공유") {
             Text(
-                text = "촬영 직후 화면·보관함 상세·다중 선택에서 '공유'를 누르면 다른 앱(카카오톡·메일 등)으로 사진을 바로 보낼 수 있습니다. " +
-                    "갤러리에 저장하지 않은 7일 임시 보관 사진도 FileProvider(content://)로 안전하게 공유되며, 공유해도 앱 내부 원본은 예정대로 7일 후 만료·삭제됩니다.",
+                text = "촬영 직후 화면·보관함 상세·다중 선택(임시 보관함·파일링 폴더 모두)에서 '공유'를 누르면 다른 앱(카카오톡·메일 등)으로 사진을 바로 보낼 수 있습니다. " +
+                    "갤러리에 저장하지 않은 7일 임시 보관 사진도 FileProvider(content://)로 안전하게 공유되며, 공유해도 앱 내부 원본은 예정대로 7일 후 만료·삭제됩니다. " +
+                    "파일링 폴더 사진은 만기 없이 유지됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "제품 코드 (품번·모델코드)") {
+            Text(
+                text = "「폴더 저장」 다이얼로그나 사진 상세에서 제품 코드를 직접 입력·수정할 수 있습니다. 사진에 글자가 있으면 기기 안에서만 동작하는 온디바이스 OCR(ML Kit, Play Services·인터넷 불필요)이 코드 후보를 읽어 제안 칩으로 보여 줍니다. " +
+                    "저장된 코드는 파일링 폴더 그리드와 사진 상세에 모노스페이스 배지로 따로 보이고, 파일링 공간의 검색칸에서 코드로 바로 찾을 수 있습니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -157,8 +176,9 @@ fun SettingsScreen(
         Spacer(Modifier.height(10.dp))
         SectionCard(title = "개인정보 · 백업") {
             Bullet("android:allowBackup=false, dataExtractionRules 로 앱 데이터를 클라우드 자동 백업·기기 이전에서 제외합니다. 삭제 대상 사진이 백업으로 되살아나지 않습니다.")
-            Bullet("앱을 삭제하면 앱 내부 임시 사진도 함께 사라집니다.")
+            Bullet("앱을 삭제하면 앱 내부 사진(임시 보관·파일링 모두)도 함께 사라집니다.")
             Bullet("갤러리 저장(Pictures/WorkCam)은 사용자가 '갤러리 저장'을 고른 사진만 복사되며, 이후에는 일반 갤러리 사진처럼 다뤄집니다.")
+            Bullet("제품 코드 OCR 은 기기 안에서만 동작하며 사진·텍스트를 외부로 보내지 않습니다.")
             Bullet("권한: 카메라(촬영), Android 9 이하 저장소(갤러리 저장 시에만)")
         }
 

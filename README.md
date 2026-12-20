@@ -3,7 +3,7 @@
 업무 촬영으로 기본 갤러리가 지저분해지는 것을 막는 **앱 내부 임시 보관함 중심 카메라** Android 앱 (Kotlin + Jetpack Compose + Material 3).
 
 - **안건 (노션)**: [업무용 사진촬영어플](https://app.notion.com/p/43b000b883c88030a481efe740cafed9)
-- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유
+- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색
 - **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1 · WorkManager 2.9.1
 
 ## 역할 분담
@@ -18,6 +18,11 @@
 
 ## 변경 이력
 
+- **0.1.3** (`versionCode 4`) — **만기 없는 파일링(폴더) 공간 + 제품 코드**:
+  - **파일링(폴더) 공간**: 보관함 상단 탭 `임시 보관 (7일)` ↔ `파일링 (폴더)` 로 두 공간을 분리. Room v2 로 안전 마이그레이션(`folders` 테이블 + `photos.folderId`/`expiresAt` nullable + `photos.productCode`, 데이터 보존·기존 임시보관 사진 유지). 기본 폴더(`기본 폴더`, 삭제 불가) 외에 **새 폴더 추가 / 이름 변경 / 삭제**(삭제 확인 다이얼로그에 소속 사진 건수 명시, 원본·썸네일·DB 행 동시 정리). 폴더별 3열 그리드로 모아 보기, 다중 선택 **공유(`FileProvider`)·갤러리 내보내기(`MediaStore`)·삭제**. 파일링 사진은 만기 없는 영구 보관으로 **만료 스캔·자동 삭제·임시보관 전체 삭제에서 항상 제외**(SQL + `ExpiryPolicy.isExpirySubject` 이중 가드, 단위 테스트 검증).
+  - **분류 흐름 연결**: 빠른 분류 카드(1장·연속 촬영 N장 묶음 모두)에 **`📁 폴더 저장`** 액션 추가 → 폴더 선택(또는 즉석 새 폴더 추가) 다이얼로그에서 바로 영구 파일링. 임시 보관함 다중 선택의 **`폴더로`** 및 사진 상세의 **`폴더 저장`** 으로도 이동 가능(만료 임박·만료됨 사진도 즉시 만료 대상에서 제외).
+  - **제품 코드(품번·모델코드)**: 사진마다 `productCode` 저장. 폴더 저장 다이얼로그·사진 상세에서 직접 입력·수정, **온디바이스 ML Kit Text Recognition(내장 모델)** 으로 사진 속 코드 후보(`RB5154`·`TF5401-F`·`GG0061O`·`49□21-145` 등)를 뽑아 제안 칩으로 표시. 파일링 그리드·상세에 **모노스페이스 코드 배지**로 따로 보이고, 파일링 공간의 **제품 코드 검색**으로 전체 폴더에서 바로 찾기. 위험 권한 추가 0건(ML Kit 가 합쳐 넣는 `INTERNET` 은 매니페스트에서 제거, 완전 오프라인).
+  - **RAM·안정성**: 연속 촬영 썸네일 스트립을 `LazyRow` 로 전환(표시 항목만 구성) + `ThumbnailLoader` LruCache 유지, 파일링 그리드도 `LazyVerticalGrid`. OCR 은 취소돼도 ML Kit 작업이 끝난 뒤 비트맵·인식기를 해제한다. ML Kit의 32비트 `.so`(LOAD 정렬 4KB)는 16KB 페이지 정렬을 통과하지 못하고 용량만 늘리므로 `abiFilters`로 `arm64-v8a` 단독 빌드한다(포함된 모든 `.so`가 16KB 정렬). `versionCode=4`, `versionName=0.1.3`.
 - **0.1.2** (`versionCode 3`) — **연속 촬영 묶음 공유**: 촬영 직후 빠른 분류 카드가 이번 촬영 묶음(방금 연속 촬영한 사진들)을 누적해 **`연속 촬영 N장`** 배지 + 가로 스크롤 썸네일 스트립(개별 `×`로 묶음에서 빼기)으로 보여주고, **`공유(N장)`** 을 누르면 `ACTION_SEND_MULTIPLE` 로 **N장 한꺼번에** 외부 앱 공유 시트가 뜬다. `7일 보관`·`갤러리`·`즉시 삭제` 도 묶음 전체에 일괄 동작하며, 카드 우상단 `×`로 묶음을 비우고 새 묶음을 시작한다. 보관함에서 삭제·이동되어 사라진 사진은 묶음에서 자동 제외.
 - **0.1.1** (`versionCode 2`) — 보관함 `전체 삭제`(만료·상태 무관, 확인 다이얼로그 `전체 삭제(N장)`), 공유 읽기 권한 범위 축소(chooser + `ClipData` + `FLAG_GRANT_READ_URI_PERMISSION` 만 사용, 사전 `grantUriPermission` 제거), 문서·테스트 정리.
 - **0.1.0** (`versionCode 1`) — 1차 구현(카메라·7일 임시보관·갤러리 저장·다른 앱 공유).
@@ -28,17 +33,34 @@
 
 - 앱 실행 즉시 **촬영 탭**으로 진입(CameraX `Preview` + `ImageCapture`, 전·후면 전환). 첫 실행 시 `CAMERA` 권한만 요청.
 - 셔터를 여러 번 눌러 **연속 촬영** — 촬영한 사진은 곧바로 압축되어 앱 내부 보관함에 `PENDING(미분류)` 상태로 저장된다.
-- **촬영 직후 하단 빠른 분류 카드**: `즉시 삭제` / `7일 보관` / `갤러리` / `공유`. (설정에서 카드를 끄고 연속 촬영 후 한꺼번에 정리할 수도 있다.)
+- **촬영 직후 하단 빠른 분류 카드**: `즉시 삭제` / `7일 보관` / `갤러리` / `📁 폴더 저장` / `공유`. (설정에서 카드를 끄고 연속 촬영 후 한꺼번에 정리할 수도 있다.)
   - **연속 촬영 묶음**: 셔터를 여러 번 눌러 찍으면 이번 촬영 묶음이 촬영 순서대로 누적된다. 1장일 때는 기존과 같은 미리보기, 2장 이상이면 **`연속 촬영 N장`** 배지 + 가로 스크롤 썸네일 스트립(썸네일 우상단 `×`로 그 사진만 묶음에서 빼기)을 보여준다.
-  - **`공유(N장)`** → 이번 묶음 N장을 `ACTION_SEND_MULTIPLE` 로 한꺼번에 다른 앱(카카오톡 등)에 공유. `7일 보관`·`갤러리`·`즉시 삭제` 도 묶음 전체 N장에 일괄 적용한다.
+  - **`공유(N장)`** → 이번 묶음 N장을 `ACTION_SEND_MULTIPLE` 로 한꺼번에 다른 앱(카카오톡 등)에 공유. `7일 보관`·`갤러리`·`즉시 삭제`·`폴더 저장` 도 묶음 전체 N장에 일괄 적용한다.
+  - **`📁 폴더 저장`** → 폴더 선택(또는 즉석 새 폴더 추가) 다이얼로그에서 폴더를 고르면 이번 묶음 전체가 그 폴더의 **영구 파일링**으로 저장된다. 다이얼로그에서 제품 코드를 입력하거나 OCR 제안 칩을 누를 수 있다.
   - 카드 우상단 `×`로 묶음을 비우면 다음 촬영부터 새 묶음으로 시작한다. 묶음 안 사진이 삭제·보관·갤러리 저장으로 정리되거나 보관함에서 사라지면 해당 ID 는 묶음에서 자동으로 빠진다.
-- **한 화면 일괄 분류**: 상단 `미분류 N장 정리` → 보관함 `미분류` 필터에서 카드를 길게 누르거나 `선택` 으로 다중 선택 → `공유` / `갤러리` / `7일 보관·+7일 연장` / `삭제`.
-- **보관함 전체 삭제**: 보관함 헤더의 `전체 삭제` → 확인 다이얼로그(`임시보관 전체 삭제`, 버튼 `전체 삭제(N장)`, `취소`) → 만료 시각·상태(`미분류`/`임시보관`/`만료됨`)와 상관없이 보관함의 모든 사진을 한 번에 삭제한다. 원본 파일·썸네일 파일·메모리 캐시·Room DB 행을 함께 정리하며, 보관함이 비어 있으면(0장) 버튼이 비활성화된다. 갤러리로 저장해 이미 보관함에서 빠진 사진은 대상이 아니고 그대로 남는다.
+- **한 화면 일괄 분류**: 상단 `미분류 N장 정리` → 보관함 `미분류` 필터에서 카드를 길게 누르거나 `선택` 으로 다중 선택 → `공유` / `갤러리` / `폴더로` / `7일 보관·+7일 연장` / `삭제`.
+- **임시보관 전체 삭제**: 보관함 헤더의 `전체 삭제` → 확인 다이얼로그(`임시보관 전체 삭제`, 버튼 `전체 삭제(N장)`, `취소`) → 만료 시각·상태(`미분류`/`임시보관`/`만료됨`)와 상관없이 **임시 보관함**의 모든 사진을 한 번에 삭제한다. 원본 파일·썸네일 파일·메모리 캐시·Room DB 행을 함께 정리하며, 보관함이 비어 있으면(0장) 버튼이 비활성화된다. **파일링(폴더)에 저장한 사진**과 갤러리로 저장해 이미 보관함에서 빠진 사진은 대상이 아니고 그대로 남는다.
 
-### 2. 저장 분리 · 압축 · 백업 제외
+### 2. 파일링(폴더) 공간 — 만기 없는 영구 보관 · 제품 코드
+
+- **공간 분리**: 보관함 상단 탭 **`임시 보관 (7일)`** ↔ **`파일링 (폴더)`**. 파일링 공간 사진은 `folderId != null`, `expiresAt = null`, `status = FILED` 로 저장되어 **만기 없이 영구 보관**된다.
+- **폴더 관리**: 기본 폴더(`기본 폴더`, `isDefault=true`)가 항상 1개 있으며 삭제할 수 없다(이름 변경은 가능). `새 폴더` 추가, 선택한 폴더의 `이름 변경`·`삭제`(기본 폴더 제외). 폴더 이름은 앞뒤 공백 제거·연속 공백 정리 후 1~20자, 같은 이름 중복 불가(인라인 오류 표시). 폴더 삭제는 확인 다이얼로그에 `「폴더명」 폴더와 이 폴더의 사진 N장을 함께 삭제할까요?` 로 건수를 명시하고, 확인하면 소속 사진의 원본·썸네일·메모리 캐시·DB 행과 폴더를 함께 정리한다.
+- **모아 보기·내보내기**: 폴더 칩으로 폴더를 고르면 3열 `LazyVerticalGrid` 로 사진을 보여 준다(썸네일은 `ThumbnailLoader` 축소 디코딩 + LruCache). 길게 누르기/`선택` → 다중 선택 → `공유`(`FileProvider` `ACTION_SEND_MULTIPLE`), `갤러리`(`MediaStore` 로 복사, **파일링 사진은 폴더에 그대로 유지**), `삭제`. 사진 상세에서도 공유·갤러리 저장·삭제 가능.
+- **제품 코드(품번·모델코드)**: `photos.productCode`(nullable)에 저장.
+  - **직접 입력·수정**: `📁 폴더 저장` 다이얼로그와 사진 상세의 `제품 코드` 카드(`입력`/`수정`)에서 입력. 앞뒤 공백 제거·대문자 통일, 비우면 코드 없음(null), 최대 24자.
+  - **자동 인식 제안**: 온디바이스 **ML Kit Text Recognition v2**(라틴·숫자 모델 내장, Play Services·인터넷 불필요)로 사진을 최대 2048px 로 축소 디코딩해 글자를 읽고, 순수 정규식 `ProductCodeParser` 가 제품 코드 후보를 추출해 **제안 칩**으로 보여 준다(누르면 입력칸에 채워짐). 예: `RB5154`, `TF5401-F`, `GG0061O`, `49□21-145`(박스 `□/ㅁ/口`·대시 변형 표준화). 날짜(`2026-12-20`)·순수 숫자·영문 단어·4자 미만 토큰은 제외. OCR 실패·글자 없음이면 아무것도 제안하지 않고 직접 입력은 그대로 가능(인식기·비트맵은 즉시 해제).
+  - **따로 보이는 배지**: 파일링 그리드 타일 위(하단)와 사진 상세에 **모노스페이스 코드 배지**로 표시. 임시 보관함 카드에도 코드가 있으면 배지로 보인다.
+  - **제품 코드 검색**: 파일링 공간 상단 검색칸에 코드 일부를 입력하면(대소문자·공백 무시 부분 일치) **전체 폴더에서** 일치하는 사진을 바로 보여 주고, 검색 결과 타일에 폴더 이름을 함께 표시한다. 검색 결과도 다중 선택 공유·갤러리·삭제 가능.
+- **분류 흐름 연결**:
+  - 빠른 분류 카드(1장·연속 N장) `📁 폴더 저장` → 폴더 선택 또는 즉석 `새 폴더 만들고 저장` + 제품 코드 입력.
+  - 임시 보관함 다중 선택 `폴더로` → 같은 다이얼로그. 사진 상세 `폴더 저장` 도 동일. 만료 임박·만료됨(EXPIRED) 사진도 폴더 저장 시 즉시 `FILED`·`expiresAt=null` 로 바뀌어 만료 배너·자동 삭제 대상에서 빠진다.
+- **만료 제외 안정장치**: `PhotoDao` 의 만료 조회(`findDueForExpiry`, `getExpiredTemp`), `getAllTemp`, 관찰 쿼리가 모두 `folderId IS NULL` 로 한정되며, `PhotoRepository.scanAndPurgeExpired`·`extendOrKeep`·`confirmKeep` 와 `ExpiryPolicy.isExpirySubject(folderId, expiresAt)` 가 한 번 더 거른다. `isPurgeDue(null, …)` 는 항상 false. 단위 테스트(`PhotoRepositoryFilingTest`, `ExpiryPolicyTest`, `DeleteAllPolicyTest`)로 검증.
+- **Room v2 안전 마이그레이션**: `Migration(1, 2)` — `folders` 테이블 생성 + 기본 폴더 시드, `photos` 를 `expiresAt` nullable·`folderId`·`productCode` 포함 스키마로 재생성하며 기존 행을 그대로 이전(임시보관 사진은 `folderId=NULL` 로 7일 규칙 유지). 파일링 사진을 잃지 않도록 `fallbackToDestructiveMigration` 제거.
+
+### 3. 저장 분리 · 압축 · 백업 제외
 
 - 촬영 원본은 CameraX `OutputFileOptions` 로 `cacheDir/workcam_raw` 에 받은 뒤 즉시 `filesDir/workcam/` 로 압축 저장 — **공용 갤러리(미디어 스캐너)에 노출되지 않는다.**
-- 보관함 썸네일은 `filesDir/workcam_thumbs/`, 메타데이터(촬영·만료 시각·상태·해상도·용량)는 Room DB(`workcam.db`).
+- 보관함 썸네일은 `filesDir/workcam_thumbs/`, 메타데이터(촬영·만료 시각·상태·해상도·용량·폴더·제품 코드)는 Room DB(`workcam.db`, v2)의 `photos`·`folders` 테이블. 파일링 사진도 같은 `filesDir/workcam/` 안에 저장되고 FileProvider 노출 경로도 그대로 하나다.
 - **적정 해상도 압축 옵션**(설정 탭):
   - 업무용 1600px (권장) — 최대 1600px · 품질 82%
   - 용량 절약 1080px — 최대 1080px · 품질 75%
@@ -46,14 +68,14 @@
   - EXIF 회전을 픽셀에 반영해 저장하므로 모든 방향에서 올바르게 표시된다.
 - `android:allowBackup="false"`, `android:fullBackupContent="false"`, `dataExtractionRules`(cloud-backup·device-transfer 모두 root/file/database/sharedpref/external 제외)로 **삭제 대상 사진이 클라우드 백업으로 되살아나지 않는다.**
 
-### 3. 갤러리 내보내기 (`갤러리 저장`)
+### 4. 갤러리 내보내기 (`갤러리 저장`)
 
 - `중요(갤러리 저장)` 를 고른 사진만 `MediaStore` 로 공용 갤러리 `Pictures/WorkCam` 에 복사한다.
 - **Android 10(API 29)+**: `IS_PENDING` + `RELATIVE_PATH` 사용, 저장소 권한 **불필요**.
 - **Android 8~9(API 26~28)**: `WRITE_EXTERNAL_STORAGE`(`maxSdkVersion="28"`)를 저장 시점에 조건부 요청, `Pictures/WorkCam` 에 쓴 뒤 미디어 스캔.
-- 갤러리 복사가 성공하면 앱 내부 임시본(원본·썸네일·DB 행)은 정리되어 보관함이 7일 임시 사진만 남긴다.
+- 갤러리 복사가 성공하면 앱 내부 임시본(원본·썸네일·DB 행)은 정리되어 보관함이 7일 임시 사진만 남긴다. **파일링(폴더) 사진**은 만기 없는 영구 보관이므로 갤러리에 복사만 하고 폴더에 그대로 둔다.
 
-### 4. 다른 앱으로 사진 공유 (`공유`)
+### 5. 다른 앱으로 사진 공유 (`공유`)
 
 - **촬영 직후 빠른 분류 카드 · 보관함 사진 상세 · 보관함 다중 선택** 어디서나 `공유` 버튼 제공. 연속 촬영 직후 카드의 `공유(N장)` 은 이번 촬영 묶음 전체를 한꺼번에 공유한다.
 - `AndroidManifest.xml` 에 `androidx.core.content.FileProvider` 등록:
@@ -67,7 +89,7 @@
 - 갤러리에 저장하지 않은 **7일 임시 보관 사진도 카카오톡·메일 등 다른 앱으로 바로 공유**된다. 공유는 파일을 복사하지 않고 URI 읽기 권한만 임시로 주므로, 앱 내부 원본은 예정대로 7일 후 만료·자동 삭제된다.
 - 순수 생성 로직은 `ShareIntentFactory`(`ShareRequest`)로 분리해 단위 테스트(`ShareIntentFactoryTest`)로 검증하고, 존재하는 파일만 고르는 `PhotoSharing.shareableFiles` 는 `PhotoSharingTest` 로 검증한다.
 
-### 5. 7일 만료 관리 (만료 시각 기준)
+### 6. 7일 만료 관리 (만료 시각 기준)
 
 - 만료 시각 `expiresAt = 촬영 시각 + 7일`.
 - **즉시 스캔**: 앱 실행 시(`WorkCamViewModel.init`), 보관함 화면 진입 시(`WorkCamApp`), 설정의 `지금 만료 정리 실행`.
@@ -77,14 +99,15 @@
   2. **24시간 유예** 동안 `갤러리 저장` / `공유` / `+7일 연장` / `즉시 삭제` 중 선택 가능.
   3. 유예가 끝나면 **원본 파일 · 썸네일 파일 · 메모리 캐시 · Room DB 행**을 함께 삭제한다(`PhotoStore.deleteFiles` + `PhotoDao.deleteById`, 앱 시작 시 `workcam_raw` 캐시도 정리).
 - **보관함 카드**: 상태 칩(`미분류`/`임시보관`/`만료됨`), 남은 일수(`D-6`, `D-1`…), `만료 예정 2026-12-27 (일) 14:32 · D-6`, 유예 남은 시간, 해상도·용량 표시.
-- **상단 배너**: `만료 예정 D-1 · N장`(남은 시간 24시간 이하), `만료된 사진 N장 — 처리 필요`(가장 빠른 자동 삭제까지 남은 시간).
+- **상단 배너**: `만료 예정 D-1 · N장`(남은 시간 24시간 이하), `만료된 사진 N장 — 처리 필요`(가장 빠른 자동 삭제까지 남은 시간). 두 배너·만료 스캔·WorkManager 정리 모두 **임시 보관함(folderId == null)** 사진만 대상으로 하며, 파일링(폴더) 사진은 `expiresAt` 이 없고 SQL·정책 이중 가드로 절대 포함되지 않는다.
 - **+7일 연장**: 남은 사진은 기존 만료일 + 7일, 이미 만료된 사진은 지금부터 + 7일(임시보관 복귀).
 
-### 6. 권한
+### 7. 권한
 
 - `CAMERA` — 촬영(첫 화면에서 요청).
 - `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) — Android 9 이하에서 갤러리 저장 시에만 조건부 요청.
 - WorkManager 라이브러리가 합쳐 넣는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`ACCESS_NETWORK_STATE` 는 주기 정리 초기화·재예약에 필요해 유지하고, 쓰지 않는 `FOREGROUND_SERVICE` 는 매니페스트에서 `tools:node="remove"` 로 걷어냈다.
+- 제품 코드 OCR 용 `com.google.mlkit:text-recognition:16.0.1` 은 모델이 APK 에 내장된 **온디바이스** 인식이라 인터넷이 필요 없다. 라이브러리가 합쳐 넣는 `android.permission.INTERNET` 도 매니페스트에서 `tools:node="remove"` 로 걷어내 병합 매니페스트에 남지 않는다(위험 권한 추가 0건).
 - 그 외 권한 없음(인터넷·연락처·위치·알림 없음). 공유는 `FileProvider` 읽기 권한 부여만 사용.
 
 ## 프로젝트 구조
@@ -94,15 +117,21 @@ app/src/main/java/com/kkabi/workcam/
 ├─ WorkCamApplication.kt / AppGraph.kt   # 앱 초기화, WorkManager 등록, 수동 DI
 ├─ MainActivity.kt                       # Compose 진입점
 ├─ domain/                               # 순수 계산(Android 의존 없음)
-│  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙
-│  ├─ DeleteAllPolicy.kt                 # 보관함 전체 삭제 규칙(대상 상태·확인 문구·건수)
+│  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙 + 파일링(만기 없음) 제외 가드
+│  ├─ FilingPolicy.kt                    # 파일링 폴더 이름 검증·기본 폴더 보호·삭제 확인 문구
+│  ├─ ProductCodeParser.kt               # 제품 코드 후보 추출·입력 정리·검색 일치
+│  ├─ DeleteAllPolicy.kt                 # 임시보관 전체 삭제 규칙(파일링 제외·확인 문구·건수)
 │  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
-├─ data/                                 # Room
-│  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED)
-│  ├─ PhotoDao.kt / WorkCamDatabase.kt
-│  └─ PhotoRepository.kt                 # 등록·만료 스캔·연장·삭제·전체 삭제·갤러리 내보내기
+├─ data/                                 # Room v2
+│  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED/FILED, folderId·productCode)
+│  ├─ FilingFolderEntity.kt (folders)
+│  ├─ PhotoDao.kt / FilingFolderDao.kt / WorkCamDatabase.kt (Migration 1→2)
+│  └─ PhotoRepository.kt                 # 등록·만료 스캔(파일링 제외)·연장·삭제·전체 삭제·갤러리·파일링/폴더·제품 코드
+├─ ocr/
+│  ├─ ProductCodeOcr.kt                  # OCR 계약
+│  └─ MlKitProductCodeOcr.kt             # ML Kit Text Recognition v2 온디바이스(내장 모델)
 ├─ storage/
 │  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
@@ -114,10 +143,12 @@ app/src/main/java/com/kkabi/workcam/
 ├─ settings/SettingsStore.kt
 ├─ work/                                 # ExpiryCleanupWorker, ExpiryWorkScheduler
 └─ ui/                                   # WorkCamViewModel, WorkCamApp, theme, components, screens
-   ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드
-   ├─ screens/VaultScreen.kt             # 보관함·배너·필터·다중 선택 일괄 분류·전체 삭제
-   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/연장/삭제
-   └─ screens/SettingsScreen.kt          # 압축 옵션·만료 안내·통계
+   ├─ components/                        # PhotoImage · ProductCodeUi(배지·입력·OCR 제안) · FolderDialogs(폴더 저장/이름)
+   ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow·📁 폴더 저장)
+   ├─ screens/VaultScreen.kt             # 임시 보관(7일): 공간 탭·배너·필터·다중 선택(폴더로)·전체 삭제
+   ├─ screens/FilingScreen.kt            # 파일링(폴더): 폴더 관리·제품 코드 배지 그리드·코드 검색·다중 선택
+   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장/연장/삭제 + 제품 코드 표시·수정
+   └─ screens/SettingsScreen.kt          # 압축 옵션·만료·파일링·제품 코드 안내·통계
 ```
 
 ## 빌드 · 테스트
@@ -133,10 +164,13 @@ app/src/main/java/com/kkabi/workcam/
 
 단위 테스트(`app/src/test/...`):
 
-- `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점
-- `DeleteAllPolicyTest` — 전체 삭제 대상이 모든 상태(`PENDING`/`TEMP`/`EXPIRED`)·만료 시각과 무관함, 0장 비활성, 건수 명시 확인 문구
+- `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점 + **파일링(`folderId!=null`)·만기 없음(`expiresAt=null`) 사진은 만료·삭제 대상이 아님** 검증
+- `FilingPolicyTest` — 폴더 이름 정리·검증(빈 값·길이·중복), 기본 폴더 삭제 금지, 폴더 삭제 확인 문구·건수·안내 메시지
+- `ProductCodeParserTest` — 제품 코드 후보(`RB5154`·`TF5401-F`·`GG0061O`·`49□21-145`) 추출, 박스/대시 변형 표준화, 날짜·숫자·영문 단어·짧은 토큰 제외, 중복 제거·개수 제한, 입력 정리·검색 일치
+- `DeleteAllPolicyTest` — 임시보관 전체 삭제 대상이 `PENDING`/`TEMP`/`EXPIRED` 이며 **파일링(`FILED`·`folderId!=null`)은 제외**, 0장 비활성, 건수 명시 확인 문구
 - `CaptureSessionPolicyTest` — 연속 촬영 묶음 누적(중복 방지·촬영 순서)·일부/전체 정리 시 제거·보관함 DB 에서 사라진 ID 자동 필터링·카드 닫기 초기화·2장 이상 `ACTION_SEND_MULTIPLE` 다중 공유 ID 전달·배지/버튼 문구
-- `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
+- `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 임시보관 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
+- `PhotoRepositoryFilingTest` — 폴더로 옮긴 사진(만료됨 포함)이 `FILED`·`expiresAt=null`·제품 코드로 바뀌고 만료 스캔·자동 삭제에서 절대 지워지지 않음, 임시보관 전체 삭제가 파일링 사진을 남김, 폴더 추가/이름 변경/삭제(소속 사진 파일·DB 동시 정리, 기본 폴더 보호), 기본 폴더 1회 생성, 제품 코드 저장·수정·지움, 갤러리 내보내기 후 파일링 사진은 폴더 유지·임시보관은 내부본 삭제 검증
 - `CompressionOptionTest` — 해상도 축소 비율·확대 금지·`inSampleSize`·기본값·용량 표기
 - `PhotoNamingTest` — 파일 이름/갤러리 표시 이름/날짜 형식
 - `ShareIntentFactoryTest` — 1장 `ACTION_SEND` / 여러 장 `ACTION_SEND_MULTIPLE`, `image/jpeg`, 읽기 권한 플래그, chooser+`ClipData` 권한 범위, URI 정리·빈 목록 거부
@@ -155,7 +189,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=3`, `versionName=0.1.2`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=4`, `versionName=0.1.3`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -166,5 +200,6 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 1차 구현(0.1.0)·0.1.1 이후 0.1.2 변경(연속 촬영 묶음 공유 — 빠른 분류 카드에서 N장 한꺼번에 공유)이며 실기기 카메라·갤러리·공유 시트 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 이번 PR 은 1차 구현(0.1.0)·0.1.1·0.1.2 이후 0.1.3 변경(만기 없는 파일링(폴더) 공간 + 제품 코드 OCR 제안·배지·검색)이며, 실기기 카메라·갤러리·공유 시트·OCR 제안·Room v1→v2 마이그레이션(기존 설치 위 덮어쓰기 업데이트) 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 온디바이스 OCR 은 라틴·숫자 내장 모델만 포함한다(한글 모델 미포함, 제품 코드 영숫자 인식에 충분). 인식 품질은 사진 각도·조명에 따라 달라질 수 있어 제안 칩은 참고용이며, 최종 코드는 사용자가 입력칸에서 직접 확인·수정한다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.

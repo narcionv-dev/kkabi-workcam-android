@@ -29,6 +29,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import com.kkabi.workcam.R
+import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.DeleteAllPolicy
@@ -59,7 +62,9 @@ import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.formatBytes
 import com.kkabi.workcam.domain.formatRemainingShort
 import com.kkabi.workcam.ui.WorkCamViewModel
+import com.kkabi.workcam.ui.components.FolderPickerDialog
 import com.kkabi.workcam.ui.components.PhotoImage
+import com.kkabi.workcam.ui.components.ProductCodeBadge
 import kotlinx.coroutines.delay
 
 enum class VaultFilter(val label: String) {
@@ -67,6 +72,39 @@ enum class VaultFilter(val label: String) {
     PENDING("미분류"),
     ATTENTION("만료 임박"),
     EXPIRED("만료됨")
+}
+
+/** 보관함의 두 공간 — 7일 임시 보관함과 만기 없는 파일링(폴더). */
+enum class VaultSpace(val label: String) {
+    TEMP("임시 보관 (7일)"),
+    FILING("파일링 (폴더)")
+}
+
+/** 보관함 상단 공간 전환 탭 — 임시 보관(7일) ↔ 파일링(폴더). */
+@Composable
+internal fun VaultSpaceTabs(
+    selected: VaultSpace,
+    onSelect: (VaultSpace) -> Unit
+) {
+    TabRow(
+        selectedTabIndex = selected.ordinal,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        VaultSpace.entries.forEach { space ->
+            Tab(
+                selected = space == selected,
+                onClick = { onSelect(space) },
+                text = {
+                    Text(
+                        text = space.label,
+                        fontWeight = if (space == selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            )
+        }
+    }
 }
 
 /**
@@ -80,10 +118,14 @@ enum class VaultFilter(val label: String) {
 fun VaultScreen(
     vm: WorkCamViewModel,
     photos: List<PhotoEntity>,
+    folders: List<FilingFolderEntity>,
+    folderCounts: Map<Long, Int>,
     filter: VaultFilter,
     onFilterChange: (VaultFilter) -> Unit,
     onOpenDetail: (PhotoEntity) -> Unit,
-    onExport: (List<Long>) -> Unit
+    onExport: (List<Long>) -> Unit,
+    space: VaultSpace,
+    onSpaceChange: (VaultSpace) -> Unit
 ) {
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -93,10 +135,11 @@ fun VaultScreen(
     }
     val context = LocalContext.current
 
-    val expired = photos.filter { it.state == PhotoStatus.EXPIRED }.sortedBy { it.expiresAt }
+    val expired = photos.filter { it.state == PhotoStatus.EXPIRED }
+        .sortedBy { it.expiresAt ?: Long.MAX_VALUE }
     val expiringSoon = photos
         .filter { it.state != PhotoStatus.EXPIRED && ExpiryPolicy.isExpiringSoon(it.expiresAt, now) }
-        .sortedBy { it.expiresAt }
+        .sortedBy { it.expiresAt ?: Long.MAX_VALUE }
     val pending = photos
         .filter { it.state == PhotoStatus.PENDING }
         .sortedByDescending { it.capturedAt }
@@ -104,11 +147,12 @@ fun VaultScreen(
     val visible: List<PhotoEntity> = when (filter) {
         VaultFilter.ALL -> photos.sortedWith(
             compareBy<PhotoEntity> { if (it.state == PhotoStatus.EXPIRED) 0 else 1 }
-                .thenBy { it.expiresAt }
+                .thenBy { it.expiresAt ?: Long.MAX_VALUE }
                 .thenByDescending { it.capturedAt }
         )
         VaultFilter.PENDING -> pending
-        VaultFilter.ATTENTION -> (expired + expiringSoon).distinctBy { it.id }.sortedBy { it.expiresAt }
+        VaultFilter.ATTENTION -> (expired + expiringSoon).distinctBy { it.id }
+            .sortedBy { it.expiresAt ?: Long.MAX_VALUE }
         VaultFilter.EXPIRED -> expired
     }
 
@@ -121,6 +165,7 @@ fun VaultScreen(
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmDeleteIds by remember { mutableStateOf<List<Long>?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var fileTargetIds by remember { mutableStateOf<List<Long>?>(null) }
 
     LaunchedEffect(photos) {
         val valid = photos.map { it.id }.toSet()
@@ -183,6 +228,9 @@ fun VaultScreen(
             }
         }
 
+        // 임시 보관(7일) ↔ 파일링(폴더) 공간 전환 탭
+        VaultSpaceTabs(selected = space, onSelect = onSpaceChange)
+
         // 다중 선택 헤더
         if (selectionMode) {
             Row(
@@ -219,7 +267,9 @@ fun VaultScreen(
         // 상단 배너 — 만료됨 / 만료 직전(D-1)
         if (!selectionMode) {
             if (expired.isNotEmpty()) {
-                val soonest = expired.minOf { ExpiryPolicy.graceEndsAt(it.expiresAt, it.expiredAt ?: now) }
+                val soonest = expired.minOf {
+                    ExpiryPolicy.graceEndsAt(it.expiresAt ?: 0L, it.expiredAt ?: now)
+                }
                 VaultBanner(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -359,6 +409,7 @@ fun VaultScreen(
                     vm.extendOrKeep(selectedPhotos.map { it.id })
                     exitSelection()
                 },
+                onFileToFolder = { fileTargetIds = selectedPhotos.map { it.id } },
                 onDelete = { confirmDeleteIds = selectedPhotos.map { it.id } }
             )
         }
@@ -414,6 +465,28 @@ fun VaultScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteAll = false }) { Text("취소") }
+            }
+        )
+    }
+
+    // 임시 보관함 사진을 파일링 폴더로 이동(영구 파일링 전환) — 제품 코드 입력·OCR 제안 포함
+    val fileTargets = fileTargetIds
+    if (fileTargets != null) {
+        FolderPickerDialog(
+            vm = vm,
+            photoIds = fileTargets,
+            folders = folders,
+            folderCounts = folderCounts,
+            onDismiss = { fileTargetIds = null },
+            onPickFolder = { folder, code ->
+                fileTargetIds = null
+                vm.filePhotos(fileTargets, folder.id, code)
+                exitSelection()
+            },
+            onCreateFolderAndFile = { name, code ->
+                fileTargetIds = null
+                vm.createFolderAndFile(name, fileTargets, code)
+                exitSelection()
             }
         )
     }
@@ -528,6 +601,11 @@ private fun PhotoCard(
                     },
                     maxLines = 2
                 )
+                val productCode = photo.productCode
+                if (!productCode.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    ProductCodeBadge(code = productCode)
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "${photo.width}×${photo.height} · ${formatBytes(photo.sizeBytes)}",
@@ -539,17 +617,20 @@ private fun PhotoCard(
     }
 }
 
-private fun expiryLine(photo: PhotoEntity, now: Long): String = when {
-    photo.state == PhotoStatus.EXPIRED -> {
-        val graceEnd = ExpiryPolicy.graceEndsAt(photo.expiresAt, photo.expiredAt ?: now)
-        "만료됨 · ${formatRemainingShort(graceEnd - now)} 후 자동 삭제"
+private fun expiryLine(photo: PhotoEntity, now: Long): String {
+    val expiresAt = photo.expiresAt ?: return "만기 없음 (영구 보관)"
+    return when {
+        photo.state == PhotoStatus.EXPIRED -> {
+            val graceEnd = ExpiryPolicy.graceEndsAt(expiresAt, photo.expiredAt ?: now)
+            "만료됨 · ${formatRemainingShort(graceEnd - now)} 후 자동 삭제"
+        }
+        ExpiryPolicy.isExpiringSoon(expiresAt, now) ->
+            "만료 예정 ${PhotoNaming.formatDateTime(expiresAt)} · " +
+                "${formatRemainingShort(expiresAt - now)} 남음"
+        else ->
+            "만료 예정 ${PhotoNaming.formatDateTime(expiresAt)} · " +
+                ExpiryPolicy.dayLabel(expiresAt, now)
     }
-    ExpiryPolicy.isExpiringSoon(photo.expiresAt, now) ->
-        "만료 예정 ${PhotoNaming.formatDateTime(photo.expiresAt)} · " +
-            "${formatRemainingShort(photo.expiresAt - now)} 남음"
-    else ->
-        "만료 예정 ${PhotoNaming.formatDateTime(photo.expiresAt)} · " +
-            ExpiryPolicy.dayLabel(photo.expiresAt, now)
 }
 
 @Composable
@@ -570,28 +651,39 @@ private fun StatusChip(photo: PhotoEntity) {
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer
         )
+        PhotoStatus.FILED -> Triple(
+            "파일링",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
     }
     SmallChip(label, container, content)
 }
 
 @Composable
 private fun DayChip(photo: PhotoEntity, now: Long) {
+    val expiresAt = photo.expiresAt
     when {
         photo.state == PhotoStatus.EXPIRED -> {
-            val graceEnd = ExpiryPolicy.graceEndsAt(photo.expiresAt, photo.expiredAt ?: now)
+            val graceEnd = ExpiryPolicy.graceEndsAt(expiresAt ?: now, photo.expiredAt ?: now)
             SmallChip(
                 "유예 ${formatRemainingShort(graceEnd - now)}",
                 MaterialTheme.colorScheme.errorContainer,
                 MaterialTheme.colorScheme.onErrorContainer
             )
         }
-        ExpiryPolicy.isExpiringSoon(photo.expiresAt, now) -> SmallChip(
-            "만료 예정 ${ExpiryPolicy.dayLabel(photo.expiresAt, now)}",
+        expiresAt == null -> SmallChip(
+            "영구",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        ExpiryPolicy.isExpiringSoon(expiresAt, now) -> SmallChip(
+            "만료 예정 ${ExpiryPolicy.dayLabel(expiresAt, now)}",
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer
         )
         else -> SmallChip(
-            ExpiryPolicy.dayLabel(photo.expiresAt, now),
+            ExpiryPolicy.dayLabel(expiresAt, now),
             MaterialTheme.colorScheme.surfaceVariant,
             MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -618,6 +710,7 @@ private fun SelectionActionBar(
     onShare: () -> Unit,
     onGallery: () -> Unit,
     onExtend: () -> Unit,
+    onFileToFolder: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -631,15 +724,16 @@ private fun SelectionActionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             BarAction(
                 label = "공유",
                 icon = { Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(22.dp)) },
                 enabled = enabled,
                 tint = Color(0xFF93C5FD),
-                onClick = onShare
+                onClick = onShare,
+                modifier = Modifier.weight(1f)
             )
             BarAction(
                 label = "갤러리",
@@ -652,7 +746,22 @@ private fun SelectionActionBar(
                 },
                 enabled = enabled,
                 tint = MaterialTheme.colorScheme.secondary,
-                onClick = onGallery
+                onClick = onGallery,
+                modifier = Modifier.weight(1f)
+            )
+            BarAction(
+                label = "폴더로",
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_folder),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                enabled = enabled,
+                tint = MaterialTheme.colorScheme.tertiary,
+                onClick = onFileToFolder,
+                modifier = Modifier.weight(1f)
             )
             BarAction(
                 label = extendLabel,
@@ -665,35 +774,38 @@ private fun SelectionActionBar(
                 },
                 enabled = enabled,
                 tint = MaterialTheme.colorScheme.primary,
-                onClick = onExtend
+                onClick = onExtend,
+                modifier = Modifier.weight(1f)
             )
             BarAction(
                 label = "삭제",
                 icon = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(22.dp)) },
                 enabled = enabled,
                 tint = MaterialTheme.colorScheme.error,
-                onClick = onDelete
+                onClick = onDelete,
+                modifier = Modifier.weight(1f)
             )
         }
     }
 }
 
 @Composable
-private fun BarAction(
+internal fun BarAction(
     label: String,
     icon: @Composable () -> Unit,
     enabled: Boolean,
     tint: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides if (enabled) tint else tint.copy(alpha = 0.35f)
     ) {
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             icon()
@@ -701,7 +813,8 @@ private fun BarAction(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
     }
