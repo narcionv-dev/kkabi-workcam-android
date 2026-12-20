@@ -173,11 +173,15 @@ dependencies {
     // EXIF 회전 보정
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
-    // 온디바이스 제품 코드 OCR — 모델 내장(Play Services·인터넷 불필요), 위험 권한 추가 없음
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // 온디바이스 한국어 OCR — 한글+라틴 모델 내장(Play Services·인터넷 불필요), 위험 권한 추가 없음.
+    // 한국어 패키지에 라틴 모델도 포함돼 있어 기존 text-recognition(라틴)은 이 의존성으로 대체한다.
+    // (둘을 함께 넣으면 같은 에셋 경로가 겹쳐 APK 패키징이 충돌한다.)
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    // Room v2→v3 마이그레이션을 실제 SQLite 로 검증하기 위한 테스트 전용 JDBC 드라이버
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

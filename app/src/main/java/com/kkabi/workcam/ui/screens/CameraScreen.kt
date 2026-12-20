@@ -75,11 +75,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.CaptureSessionPolicy
 import com.kkabi.workcam.domain.ExpiryPolicy
+import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.settings.AppSettings
 import com.kkabi.workcam.ui.WorkCamViewModel
@@ -540,6 +542,8 @@ private fun QuickCaptureCard(
     val latestExpiryLabel = latest.expiresAt?.let { PhotoNaming.formatDateTime(it) } ?: "만기 없음"
     val stripState = rememberLazyListState()
     var showFolderPicker by remember { mutableStateOf(false) }
+    val folderSuggestion by vm.sessionSuggestion.collectAsStateWithLifecycle()
+    val suggestionLoading by vm.sessionSuggestionLoading.collectAsStateWithLifecycle()
     // 연속 촬영으로 장수가 늘면 최신 썸네일이 보이도록 LazyRow 스트립 끝으로 스크롤한다.
     LaunchedEffect(photos.size) {
         if (photos.size >= 2) stripState.animateScrollToItem(photos.lastIndex)
@@ -647,6 +651,62 @@ private fun QuickCaptureCard(
                     }
                 }
             }
+            // 온디바이스 OCR 자동 분류 추천 — 1장·연속 N장 모두 탭 1번으로 추천 폴더 + 제품 코드 후보와 함께 영구 파일링
+            val currentSuggestion = folderSuggestion
+            if (suggestionLoading || currentSuggestion != null) {
+                Spacer(Modifier.height(8.dp))
+                if (currentSuggestion != null) {
+                    Surface(
+                        onClick = { vm.fileSessionToSuggested(actionsIds, currentSuggestion, latest.productCode) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = FilingPolicy.autoSuggestLabel(currentSuggestion.folder.name),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = FilingPolicy.autoSuggestMatchedLabel(currentSuggestion.matchedKeywords) +
+                                        " · " + FilingPolicy.autoSuggestSaveHint(photos.size),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "사진 글자를 읽어 폴더를 추천하는 중…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -723,9 +783,9 @@ private fun QuickCaptureCard(
                 showFolderPicker = false
                 vm.filePhotos(actionsIds, folder.id, code)
             },
-            onCreateFolderAndFile = { name, code ->
+            onCreateFolderAndFile = { name, code, keywords ->
                 showFolderPicker = false
-                vm.createFolderAndFile(name, actionsIds, code)
+                vm.createFolderAndFile(name, actionsIds, code, keywords)
             }
         )
     }

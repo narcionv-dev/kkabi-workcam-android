@@ -3,6 +3,7 @@ package com.kkabi.workcam.data
 import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.FolderAutoClassifier
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.ProductCodeParser
 import com.kkabi.workcam.storage.GalleryExport
@@ -289,27 +290,42 @@ class PhotoRepository(
             photo.copy(productCode = sanitized)
         }
 
-    /** 새 파일링 폴더 추가. 이름은 정리·검증(공백·길이·중복) 후 저장한다. */
-    suspend fun addFolder(rawName: String): FolderResult = withContext(Dispatchers.IO) {
+    /** 새 파일링 폴더 추가. 이름·자동 분류 키워드는 정리·검증(공백·길이·중복) 후 저장한다. */
+    suspend fun addFolder(rawName: String, rawKeywords: String = ""): FolderResult = withContext(Dispatchers.IO) {
         ensureDefaultFolder()
         val existing = folderDao.getAll().map { it.name }
         FilingPolicy.validateName(rawName, existing)?.let { return@withContext FolderResult.Invalid(it) }
+        FolderAutoClassifier.validateKeywords(rawKeywords)?.let { return@withContext FolderResult.Invalid(it) }
         val folder = FilingFolderEntity(
             name = FilingPolicy.normalizeName(rawName),
             createdAt = clock(),
-            isDefault = false
+            isDefault = false,
+            keywords = FolderAutoClassifier.normalizeKeywords(rawKeywords)
         )
         val id = folderDao.insert(folder)
         FolderResult.Success(folder.copy(id = id))
     }
 
-    /** 폴더 이름 변경(기본 폴더 포함). 자기 자신의 기존 이름은 중복 검사에서 제외한다. */
-    suspend fun renameFolder(folderId: Long, rawName: String): FolderResult = withContext(Dispatchers.IO) {
+    /**
+     * 폴더 이름·자동 분류 키워드 변경(기본 폴더 포함).
+     * 자기 자신의 기존 이름은 중복 검사에서 제외한다. [rawKeywords] 가 null 이면 기존 키워드를 유지한다.
+     */
+    suspend fun renameFolder(
+        folderId: Long,
+        rawName: String,
+        rawKeywords: String? = null
+    ): FolderResult = withContext(Dispatchers.IO) {
         val folder = folderDao.findById(folderId)
             ?: return@withContext FolderResult.Invalid("폴더를 찾을 수 없습니다.")
         val existing = folderDao.getAll().filter { it.id != folderId }.map { it.name }
         FilingPolicy.validateName(rawName, existing)?.let { return@withContext FolderResult.Invalid(it) }
-        val renamed = folder.copy(name = FilingPolicy.normalizeName(rawName))
+        if (rawKeywords != null) {
+            FolderAutoClassifier.validateKeywords(rawKeywords)?.let { return@withContext FolderResult.Invalid(it) }
+        }
+        val renamed = folder.copy(
+            name = FilingPolicy.normalizeName(rawName),
+            keywords = if (rawKeywords != null) FolderAutoClassifier.normalizeKeywords(rawKeywords) else folder.keywords
+        )
         folderDao.update(renamed)
         FolderResult.Success(renamed)
     }

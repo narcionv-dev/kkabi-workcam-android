@@ -13,18 +13,24 @@ import com.kkabi.workcam.domain.CaptureSessionPolicy
 import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.FolderAutoClassifier
+import com.kkabi.workcam.domain.FolderSuggestion
 import com.kkabi.workcam.settings.AppSettings
 import com.kkabi.workcam.share.PhotoSharing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.coroutines.coroutineContext
 
 class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -74,6 +80,35 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     val ocrLoading: StateFlow<Boolean> = _ocrLoading.asStateFlow()
     private var ocrJob: Job? = null
 
+    /** 폴더 저장·이동 다이얼로그의 자동 분류 추천(열린 다이얼로그 기준). */
+    private val _ocrFolderSuggestion = MutableStateFlow<FolderSuggestion?>(null)
+    val ocrFolderSuggestion: StateFlow<FolderSuggestion?> = _ocrFolderSuggestion.asStateFlow()
+    private var dialogOcrText: String = ""
+
+    /** 촬영 직후 빠른 분류 카드(1장·연속 N장)의 자동 분류 추천. */
+    private val _sessionSuggestion = MutableStateFlow<FolderSuggestion?>(null)
+    val sessionSuggestion: StateFlow<FolderSuggestion?> = _sessionSuggestion.asStateFlow()
+
+    private val _sessionSuggestionLoading = MutableStateFlow(false)
+    val sessionSuggestionLoading: StateFlow<Boolean> = _sessionSuggestionLoading.asStateFlow()
+
+    /** 이번 촬영 묶음 OCR 에서 읽은 제품 코드 후보 1순위 — 추천 폴더 원탭 저장에 함께 저장한다. */
+    private val _sessionSuggestedCode = MutableStateFlow<String?>(null)
+    val sessionSuggestedCode: StateFlow<String?> = _sessionSuggestedCode.asStateFlow()
+    private var sessionOcrText: String = ""
+
+    /** 사진 상세 화면의 자동 분류 추천. */
+    private val _photoSuggestion = MutableStateFlow<FolderSuggestion?>(null)
+    val photoSuggestion: StateFlow<FolderSuggestion?> = _photoSuggestion.asStateFlow()
+
+    private val _photoSuggestionLoading = MutableStateFlow(false)
+    val photoSuggestionLoading: StateFlow<Boolean> = _photoSuggestionLoading.asStateFlow()
+
+    private val _photoSuggestedCode = MutableStateFlow<String?>(null)
+    val photoSuggestedCode: StateFlow<String?> = _photoSuggestedCode.asStateFlow()
+    private var photoOcrText: String = ""
+    private var photoSuggestionJob: Job? = null
+
     init {
         // 새 설치본에도 기본 폴더("기본 폴더")가 항상 있게 준비한다.
         viewModelScope.launch { runCatching { repository.ensureDefaultFolder() } }
@@ -82,6 +117,22 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         // 보관함에서 삭제·이동되어 DB 에서 사라진 사진은 촬영 묶음에서도 자동으로 뺀다.
         viewModelScope.launch {
             photos.collect { all -> pruneSessionAgainst(all) }
+        }
+        // 촬영 묶음(1장·연속 N장)이 바뀌면 온디바이스 OCR 로 글자를 읽어 폴더 자동 분류 추천을 계산한다.
+        viewModelScope.launch {
+            sessionCaptured
+                .map { list -> list.map { it.id } }
+                .distinctUntilChanged()
+                .collectLatest { ids -> refreshSessionSuggestion(ids) }
+        }
+        // 폴더 이름·키워드를 수정하면 이미 읽어 둔 OCR 텍스트로 추천을 다시 계산한다.
+        viewModelScope.launch {
+            folders.collect { list ->
+                if (list.isEmpty()) return@collect
+                _sessionSuggestion.value = FolderAutoClassifier.classify(sessionOcrText, list)
+                _ocrFolderSuggestion.value = FolderAutoClassifier.classify(dialogOcrText, list)
+                _photoSuggestion.value = FolderAutoClassifier.classify(photoOcrText, list)
+            }
         }
     }
 
@@ -248,14 +299,19 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 폴더 선택 시트에서 즉석으로 새 폴더를 만들고 바로 사진을 저장한다. */
-    fun createFolderAndFile(rawName: String, photoIds: List<Long>, productCode: String? = null) {
+    /** 폴더 선택 시트에서 즉석으로 새 폴더(이름+자동 분류 키워드)를 만들고 바로 사진을 저장한다. */
+    fun createFolderAndFile(
+        rawName: String,
+        photoIds: List<Long>,
+        productCode: String? = null,
+        rawKeywords: String = ""
+    ) {
         if (photoIds.isEmpty()) {
             _message.value = FilingPolicy.fileNothingMessage()
             return
         }
         viewModelScope.launch {
-            when (val result = repository.addFolder(rawName)) {
+            when (val result = repository.addFolder(rawName, rawKeywords)) {
                 is FolderResult.Invalid -> _message.value = result.message
                 is FolderResult.Success -> {
                     val changed = repository.filePhotos(photoIds, result.folder.id, productCode)
@@ -283,31 +339,39 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 사진에서 제품 코드 후보를 OCR 로 읽는다(온디바이스). 폴더 저장·코드 수정 다이얼로그를 열 때 호출.
-     * 여러 장 묶음이면 마지막(가장 최근) 사진을 기준으로 제안한다.
+     * 사진에서 제품 코드 후보와 폴더 자동 분류 추천을 OCR 로 읽는다(온디바이스).
+     * 폴더 저장·이동·코드 수정 다이얼로그를 열 때 호출한다.
+     * 여러 장 묶음이면 최근 사진(최대 [MAX_OCR_PHOTOS]장)의 글자를 합산해 폴더를 추천하고,
+     * 제품 코드 제안은 가장 최근 사진의 결과를 쓴다.
      */
     fun loadCodeSuggestions(photoIds: List<Long>) {
         ocrJob?.cancel()
         ocrJob = null
         _ocrSuggestions.value = emptyList()
-        val targetId = photoIds.lastOrNull()
-        if (targetId == null) {
+        _ocrFolderSuggestion.value = null
+        dialogOcrText = ""
+        if (photoIds.isEmpty()) {
             _ocrLoading.value = false
             return
         }
-        ocrJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             _ocrLoading.value = true
             try {
-                val file = repository.getFiles(listOf(targetId)).firstOrNull()
-                _ocrSuggestions.value = if (file != null) graph.productCodeOcr.suggestCodes(file) else emptyList()
+                val batch = recognizePhotos(photoIds)
+                dialogOcrText = batch.combinedText
+                _ocrSuggestions.value = batch.latestCodes
+                _ocrFolderSuggestion.value = FolderAutoClassifier.classify(dialogOcrText, folders.value)
             } catch (t: CancellationException) {
                 throw t
             } catch (_: Throwable) {
+                dialogOcrText = ""
                 _ocrSuggestions.value = emptyList()
+                _ocrFolderSuggestion.value = null
             } finally {
-                _ocrLoading.value = false
+                if (ocrJob === coroutineContext[Job]) _ocrLoading.value = false
             }
         }
+        ocrJob = job
     }
 
     /** OCR 제안 상태 정리 — 다이얼로그를 닫을 때 호출해 작업·메모리를 남기지 않는다. */
@@ -315,20 +379,76 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         ocrJob?.cancel()
         ocrJob = null
         _ocrSuggestions.value = emptyList()
+        _ocrFolderSuggestion.value = null
+        dialogOcrText = ""
         _ocrLoading.value = false
     }
 
-    /** 파일링 공간 — 새 폴더 추가. */
-    fun addFolder(rawName: String) {
+    /** 사진 상세 — 온디바이스 OCR 로 글자를 읽어 자동 분류 추천을 계산한다. */
+    fun loadPhotoSuggestion(photoId: Long) {
+        photoSuggestionJob?.cancel()
+        photoSuggestionJob = null
+        _photoSuggestion.value = null
+        _photoSuggestedCode.value = null
+        photoOcrText = ""
+        val job = viewModelScope.launch {
+            _photoSuggestionLoading.value = true
+            try {
+                val file = repository.getFiles(listOf(photoId)).firstOrNull()
+                if (file != null) {
+                    val result = graph.productCodeOcr.recognize(file)
+                    photoOcrText = result.rawText
+                    _photoSuggestedCode.value = result.productCodes.firstOrNull()
+                    _photoSuggestion.value = FolderAutoClassifier.classify(photoOcrText, folders.value)
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (_: Throwable) {
+                photoOcrText = ""
+                _photoSuggestion.value = null
+            } finally {
+                if (photoSuggestionJob === coroutineContext[Job]) _photoSuggestionLoading.value = false
+            }
+        }
+        photoSuggestionJob = job
+    }
+
+    /** 사진 상세 OCR 추천 상태 정리 — 상세를 닫을 때 작업·메모리를 남기지 않는다. */
+    fun clearPhotoSuggestion() {
+        photoSuggestionJob?.cancel()
+        photoSuggestionJob = null
+        photoOcrText = ""
+        _photoSuggestion.value = null
+        _photoSuggestionLoading.value = false
+        _photoSuggestedCode.value = null
+    }
+
+    /** 촬영 직후 빠른 분류 카드의 추천 폴더 원탭 저장 — 추천 폴더 + OCR 제품 코드 후보로 바로 영구 파일링. */
+    fun fileSessionToSuggested(ids: List<Long>, suggestion: FolderSuggestion, existingCode: String?) {
+        filePhotos(ids, suggestion.folder.id, existingCode ?: _sessionSuggestedCode.value)
+    }
+
+    /** 파일링 공간 — 새 폴더 추가(이름 + 자동 분류 키워드). */
+    fun addFolder(rawName: String, rawKeywords: String = "") {
         viewModelScope.launch {
-            when (val result = repository.addFolder(rawName)) {
+            when (val result = repository.addFolder(rawName, rawKeywords)) {
                 is FolderResult.Invalid -> _message.value = result.message
                 is FolderResult.Success -> _message.value = FilingPolicy.folderAddedMessage(result.folder.name)
             }
         }
     }
 
-    /** 파일링 공간 — 폴더 이름 변경(기본 폴더 포함). */
+    /** 파일링 공간 — 폴더 이름·자동 분류 키워드 수정(기본 폴더 포함). */
+    fun updateFolder(folderId: Long, rawName: String, rawKeywords: String) {
+        viewModelScope.launch {
+            when (val result = repository.renameFolder(folderId, rawName, rawKeywords)) {
+                is FolderResult.Invalid -> _message.value = result.message
+                is FolderResult.Success -> _message.value = FilingPolicy.folderUpdatedMessage(result.folder.name)
+            }
+        }
+    }
+
+    /** 파일링 공간 — 폴더 이름 변경(키워드는 유지). */
     fun renameFolder(folderId: Long, rawName: String) {
         viewModelScope.launch {
             when (val result = repository.renameFolder(folderId, rawName)) {
@@ -343,6 +463,55 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = repository.deleteFolder(folderId)
             _message.value = result.message
+        }
+    }
+
+    private data class OcrBatch(
+        val combinedText: String,
+        val latestCodes: List<String>
+    )
+
+    /**
+     * 줄 단위로 나열된 사진 파일들을 온디바이스 OCR 로 읽는다.
+     * 연속 촬영 묶음은 최근 [MAX_OCR_PHOTOS]장을 합산해 폴더 추천에 쓰고,
+     * 제품 코드 후보는 글자가 읽힌 가장 최근 사진의 결과를 돌려준다.
+     */
+    private suspend fun recognizePhotos(ids: List<Long>): OcrBatch {
+        val targets = ids.takeLast(MAX_OCR_PHOTOS)
+        val files = repository.getFiles(targets)
+        val texts = ArrayList<String>()
+        var latestCodes: List<String> = emptyList()
+        for (file in files) {
+            val result = graph.productCodeOcr.recognize(file)
+            if (result.rawText.isNotBlank()) texts += result.rawText
+            if (result.productCodes.isNotEmpty()) latestCodes = result.productCodes
+        }
+        return OcrBatch(combinedText = texts.joinToString("\n"), latestCodes = latestCodes)
+    }
+
+    /** 이번 촬영 묶음의 OCR 텍스트로 폴더 자동 분류 추천을 계산한다(연속 촬영 중에는 잠깐 모았다가 실행). */
+    private suspend fun refreshSessionSuggestion(ids: List<Long>) {
+        _sessionSuggestion.value = null
+        _sessionSuggestedCode.value = null
+        sessionOcrText = ""
+        if (ids.isEmpty()) {
+            _sessionSuggestionLoading.value = false
+            return
+        }
+        _sessionSuggestionLoading.value = true
+        try {
+            delay(SESSION_OCR_DEBOUNCE_MS)
+            val batch = recognizePhotos(ids)
+            sessionOcrText = batch.combinedText
+            _sessionSuggestedCode.value = batch.latestCodes.firstOrNull()
+            _sessionSuggestion.value = FolderAutoClassifier.classify(sessionOcrText, folders.value)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            sessionOcrText = ""
+            _sessionSuggestion.value = null
+        } finally {
+            _sessionSuggestionLoading.value = false
         }
     }
 
@@ -406,5 +575,13 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    private companion object {
+        /** 연속 촬영 중 매 장마다 OCR 을 다시 돌리지 않도록 셔터가 잠깐 멈출 때까지 기다리는 시간. */
+        const val SESSION_OCR_DEBOUNCE_MS = 220L
+
+        /** 한 번의 추천 계산에서 OCR 로 읽는 최근 사진 수 상한(선택이 아주 많아도 시간·메모리를 묶어 둔다). */
+        const val MAX_OCR_PHOTOS = 6
     }
 }

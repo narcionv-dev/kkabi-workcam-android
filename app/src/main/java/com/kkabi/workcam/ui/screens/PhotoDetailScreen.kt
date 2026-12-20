@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,11 +51,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.ExpiryPolicy
+import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.formatBytes
 import com.kkabi.workcam.domain.formatRemainingShort
@@ -87,6 +92,13 @@ fun PhotoDetailScreen(
     val filed = photo.folderId != null
     val folderName = folders.firstOrNull { it.id == photo.folderId }?.name ?: "폴더"
     val productCode = photo.productCode
+
+    val suggestion by vm.photoSuggestion.collectAsStateWithLifecycle()
+    val suggestionLoading by vm.photoSuggestionLoading.collectAsStateWithLifecycle()
+    val suggestedCode by vm.photoSuggestedCode.collectAsStateWithLifecycle()
+    // 상세를 열면 온디바이스 OCR 로 글자를 읽어 자동 분류 추천을 계산한다(닫을 때 작업·메모리 정리).
+    LaunchedEffect(photo.id) { vm.loadPhotoSuggestion(photo.id) }
+    DisposableEffect(photo.id) { onDispose { vm.clearPhotoSuggestion() } }
 
     BackHandler(onBack = onClose)
 
@@ -280,6 +292,78 @@ fun PhotoDetailScreen(
                     }
                 }
 
+                // 자동 분류 추천 — 온디바이스 OCR 텍스트와 폴더 키워드 매칭
+                val currentSuggestion = suggestion
+                if (suggestionLoading || currentSuggestion != null) {
+                    Spacer(Modifier.height(8.dp))
+                    if (currentSuggestion != null) {
+                        val isCurrentFolder = photo.folderId == currentSuggestion.folder.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "자동 분류 추천",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = FilingPolicy.autoSuggestLabel(currentSuggestion.folder.name),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = FilingPolicy.autoSuggestMatchedLabel(currentSuggestion.matchedKeywords),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isCurrentFolder) {
+                                    Text(
+                                        text = "현재 폴더",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    )
+                                } else {
+                                    TextButton(onClick = {
+                                        vm.filePhotos(
+                                            listOf(photo.id),
+                                            currentSuggestion.folder.id,
+                                            photo.productCode ?: suggestedCode
+                                        )
+                                    }) { Text(if (filed) "이동" else "저장") }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "사진 글자를 읽어 폴더를 추천하는 중…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(8.dp))
                 InfoRow("촬영", PhotoNaming.formatFull(photo.capturedAt))
                 InfoRow(
@@ -372,6 +456,21 @@ fun PhotoDetailScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                } else {
+                    // 파일링 사진 재분류 — 다른 폴더로 이동(폴더 선택 다이얼로그에 자동 분류 추천 표시)
+                    OutlinedButton(
+                        onClick = { showFolderPicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("폴더 이동")
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 OutlinedButton(
@@ -399,14 +498,16 @@ fun PhotoDetailScreen(
             folders = folders,
             folderCounts = folderCounts,
             initialCode = photo.productCode,
+            title = if (filed) FilingPolicy.movePickerTitle(1) else FilingPolicy.pickerTitle(1),
+            moveMode = filed,
             onDismiss = { showFolderPicker = false },
             onPickFolder = { folder, code ->
                 showFolderPicker = false
                 vm.filePhotos(listOf(photo.id), folder.id, code)
             },
-            onCreateFolderAndFile = { name, code ->
+            onCreateFolderAndFile = { name, code, keywords ->
                 showFolderPicker = false
-                vm.createFolderAndFile(name, listOf(photo.id), code)
+                vm.createFolderAndFile(name, listOf(photo.id), code, keywords)
             }
         )
     }

@@ -7,10 +7,12 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.FolderAutoClassifier
+import com.kkabi.workcam.domain.FolderPresets
 
 @Database(
     entities = [PhotoEntity::class, FilingFolderEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class WorkCamDatabase : RoomDatabase() {
@@ -69,11 +71,69 @@ abstract class WorkCamDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2(파일링 폴더: id, name, createdAt, isDefault) → v3(폴더 자동 분류 키워드 추가).
+         *
+         * - `folders` 에 `keywords`(TEXT NOT NULL)를 추가한다. 기존 Room 스키마(기본값 없는 NOT NULL)와
+         *   똑같이 맞추기 위해 테이블을 재생성해 기존 폴더·사진 데이터를 그대로 보존한다.
+         *   기존 폴더의 keywords 는 빈 문자열("")로 시작한다(사용자가 수정 다이얼로그에서 추가).
+         * - 안경원 실무 예시 프리셋 폴더를 이름이 겹치지 않는 것만 시드한다(기본 폴더와 충돌 없음,
+         *   isDefault=false 라 사용자가 자유롭게 수정·삭제할 수 있다).
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`isDefault` INTEGER NOT NULL, " +
+                        "`keywords` TEXT NOT NULL)"
+                )
+                db.execSQL(
+                    "INSERT INTO `folders_new` (`id`, `name`, `createdAt`, `isDefault`, `keywords`) " +
+                        "SELECT `id`, `name`, `createdAt`, `isDefault`, '' FROM `folders`"
+                )
+                db.execSQL("DROP TABLE `folders`")
+                db.execSQL("ALTER TABLE `folders_new` RENAME TO `folders`")
+                seedPresetFolders(db, System.currentTimeMillis())
+            }
+        }
+
+        /** 안경원 실무 예시 프리셋 폴더를 이름이 없는 것만 넣는다(기본 폴더·기존 사용자 폴더 보존). */
+        internal fun seedPresetFolders(db: SupportSQLiteDatabase, now: Long) {
+            FolderPresets.entries.forEach { preset ->
+                db.execSQL(
+                    "INSERT INTO `folders` (`name`, `createdAt`, `isDefault`, `keywords`) " +
+                        "SELECT ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM `folders` WHERE `name` = ?)",
+                    arrayOf(preset.name, now, FolderPresets.keywordsRaw(preset), preset.name)
+                )
+            }
+        }
+
+        /** 새 DB(v3)를 처음 만들 때 기본 폴더 1개 + 예시 프리셋 폴더를 시드한다. */
+        private val FRESH_SEED_CALLBACK = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                val hasDefault = db.query(
+                    "SELECT 1 FROM `folders` WHERE `isDefault` = 1 LIMIT 1"
+                ).use { it.moveToFirst() }
+                if (!hasDefault) {
+                    db.execSQL(
+                        "INSERT INTO `folders` (`name`, `createdAt`, `isDefault`, `keywords`) VALUES (?, ?, 1, '')",
+                        arrayOf(FilingPolicy.DEFAULT_FOLDER_NAME, now)
+                    )
+                }
+                seedPresetFolders(db, now)
+            }
+        }
+
         fun build(context: Context): WorkCamDatabase =
             Room.databaseBuilder(context.applicationContext, WorkCamDatabase::class.java, DB_NAME)
                 // 파일링 사진은 만기 없는 영구 보관이라 destructive migration 으로 잃으면 안 된다.
                 // 스키마가 바뀌면 반드시 안전한 Migration 을 추가한다.
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addCallback(FRESH_SEED_CALLBACK)
                 .build()
     }
 }

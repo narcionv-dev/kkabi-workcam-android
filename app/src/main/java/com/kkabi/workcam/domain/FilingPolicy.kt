@@ -73,9 +73,32 @@ object FilingPolicy {
 
     fun addFolderDialogTitle(): String = "새 폴더"
 
-    fun renameFolderDialogTitle(): String = "폴더 이름 변경"
+    fun renameFolderDialogTitle(): String = "폴더 수정"
+
+    fun updateFolderDialogTitle(): String = "폴더 수정"
+
+    fun movePickerTitle(photoCount: Int): String =
+        if (photoCount >= 2) "폴더 이동 (${photoCount}장)" else "폴더 이동"
 
     fun folderAddedMessage(folderName: String): String = "「$folderName」 폴더를 만들었습니다."
 
     fun folderRenamedMessage(folderName: String): String = "폴더 이름을 「$folderName」로 바꿨습니다."
+
+    fun folderUpdatedMessage(folderName: String): String = "「$folderName」 폴더를 수정했습니다."
+
+    fun folderNoKeywordsLabel(): String = "자동 분류 키워드 없음 · 수정에서 추가"
+
+    fun folderKeywordsLabel(keywords: String): String =
+        if (keywords.isBlank()) folderNoKeywordsLabel() else "키워드: $keywords"
+
+    /** 자동 분류 추천 버튼 문구 — 예: "📁 추천: 안경테". */
+    fun autoSuggestLabel(folderName: String): String = "📁 추천: $folderName"
+
+    fun autoSuggestMatchedLabel(matchedKeywords: List<String>): String =
+        "일치 키워드: ${matchedKeywords.joinToString(", ")}"
+
+    fun autoSuggestSaveHint(photoCount: Int): String =
+        if (photoCount >= 2) "탭 1번으로 ${photoCount}장 바로 저장" else "탭 1번으로 바로 저장"
+
+    fun autoSuggestEmptyHint(): String = "일치하는 자동 분류 키워드가 없습니다."
 }

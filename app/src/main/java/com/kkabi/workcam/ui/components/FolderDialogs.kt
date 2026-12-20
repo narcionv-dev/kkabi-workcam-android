@@ -1,5 +1,6 @@
 package com.kkabi.workcam.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.FolderAutoClassifier
 import com.kkabi.workcam.domain.ProductCodeParser
 import com.kkabi.workcam.ui.WorkCamViewModel
 
@@ -55,16 +59,20 @@ fun FolderPickerDialog(
     folders: List<FilingFolderEntity>,
     folderCounts: Map<Long, Int>,
     initialCode: String? = null,
+    title: String = FilingPolicy.pickerTitle(photoIds.size),
+    moveMode: Boolean = false,
     onDismiss: () -> Unit,
     onPickFolder: (FilingFolderEntity, String?) -> Unit,
-    onCreateFolderAndFile: (String, String?) -> Unit
+    onCreateFolderAndFile: (String, String?, String) -> Unit
 ) {
     var code by remember(initialCode) { mutableStateOf(initialCode.orEmpty()) }
     var creatingNew by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var newKeywords by remember { mutableStateOf("") }
 
     val suggestions by vm.ocrSuggestions.collectAsStateWithLifecycle()
     val loading by vm.ocrLoading.collectAsStateWithLifecycle()
+    val folderSuggestion by vm.ocrFolderSuggestion.collectAsStateWithLifecycle()
 
     LaunchedEffect(photoIds) { vm.loadCodeSuggestions(photoIds) }
     DisposableEffect(Unit) { onDispose { vm.clearCodeSuggestions() } }
@@ -74,7 +82,7 @@ fun FolderPickerDialog(
     if (!creatingNew) {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(FilingPolicy.pickerTitle(photoIds.size)) },
+            title = { Text(title) },
             text = {
                 Column(
                     modifier = Modifier
@@ -87,9 +95,53 @@ fun FolderPickerDialog(
                         loading = loading,
                         suggestions = suggestions
                     )
+                    val suggestion = folderSuggestion
+                    if (!loading && suggestion != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "자동 분류 추천",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            onClick = { onPickFolder(suggestion.folder, normalizedCode) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = FilingPolicy.autoSuggestLabel(suggestion.folder.name),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = FilingPolicy.autoSuggestMatchedLabel(suggestion.matchedKeywords),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (moveMode) "이동" else "저장",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "저장할 폴더 · 만기 없음 (영구 보관)",
+                        text = if (moveMode) "이동할 폴더 · 만기 없음 (영구 보관)"
+                        else "저장할 폴더 · 만기 없음 (영구 보관)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -103,10 +155,15 @@ fun FolderPickerDialog(
                     } else {
                         folders.forEach { folder ->
                             val count = folderCounts[folder.id] ?: 0
+                            val recommended = suggestion?.folder?.id == folder.id
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (recommended) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                        else Color.Transparent
+                                    )
                                     .clickable(role = Role.Button) { onPickFolder(folder, normalizedCode) }
                                     .padding(horizontal = 6.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -123,6 +180,21 @@ fun FolderPickerDialog(
                                     style = MaterialTheme.typography.titleSmall,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (recommended) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            text = "추천",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                }
                                 Text(
                                     text = "${count}장",
                                     style = MaterialTheme.typography.labelSmall,
@@ -139,6 +211,7 @@ fun FolderPickerDialog(
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(role = Role.Button) {
                                 newName = ""
+                                newKeywords = ""
                                 creatingNew = true
                             }
                             .padding(horizontal = 6.dp, vertical = 10.dp),
@@ -168,7 +241,8 @@ fun FolderPickerDialog(
             if (newName.isBlank()) null
             else FilingPolicy.validateName(newName, folders.map { it.name })
         }
-        val canCreate = newName.isNotBlank() && nameError == null
+        val keywordError = remember(newKeywords) { FolderAutoClassifier.validateKeywords(newKeywords) }
+        val canCreate = newName.isNotBlank() && nameError == null && keywordError == null
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(FilingPolicy.addFolderDialogTitle()) },
@@ -190,6 +264,25 @@ fun FolderPickerDialog(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newKeywords,
+                        onValueChange = {
+                            if (it.length <= FolderAutoClassifier.MAX_KEYWORDS_LENGTH + 40) newKeywords = it
+                        },
+                        label = { Text("자동 분류 키워드 (쉼표로 구분)") },
+                        placeholder = { Text("예: 테, 프레임, 브릿지, RB") },
+                        isError = keywordError != null,
+                        supportingText = {
+                            Text(
+                                text = keywordError ?: "사진에서 이 단어를 읽으면 이 폴더를 추천합니다",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "제품 코드: ${normalizedCode ?: "없음"}",
@@ -200,7 +293,13 @@ fun FolderPickerDialog(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { onCreateFolderAndFile(FilingPolicy.normalizeName(newName), normalizedCode) },
+                    onClick = {
+                        onCreateFolderAndFile(
+                            FilingPolicy.normalizeName(newName),
+                            normalizedCode,
+                            FolderAutoClassifier.normalizeKeywords(newKeywords)
+                        )
+                    },
                     enabled = canCreate
                 ) { Text(FilingPolicy.newFolderSaveLabel(photoIds.size)) }
             },
@@ -211,46 +310,82 @@ fun FolderPickerDialog(
     }
 }
 
-/** 파일링 공간에서 새 폴더 추가 / 폴더 이름 변경에 쓰는 이름 입력 다이얼로그. */
+/** 파일링 공간에서 새 폴더 추가 / 폴더 이름·자동 분류 키워드 수정에 쓰는 입력 다이얼로그. */
 @Composable
 fun FolderNameDialog(
     title: String,
     initialName: String,
+    initialKeywords: String = "",
     confirmLabel: String,
     otherNames: Collection<String>,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (String, String) -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
+    var keywords by remember(initialKeywords) { mutableStateOf(initialKeywords) }
     val nameError = remember(name, otherNames) {
         if (name.isBlank()) null else FilingPolicy.validateName(name, otherNames)
     }
-    val unchanged = FilingPolicy.normalizeName(name) == FilingPolicy.normalizeName(initialName)
-    val canConfirm = name.isNotBlank() && nameError == null && !(initialName.isNotEmpty() && unchanged)
+    val keywordError = remember(keywords) { FolderAutoClassifier.validateKeywords(keywords) }
+    val unchangedName = FilingPolicy.normalizeName(name) == FilingPolicy.normalizeName(initialName)
+    val unchangedKeywords = FolderAutoClassifier.normalizeKeywords(keywords) ==
+        FolderAutoClassifier.normalizeKeywords(initialKeywords)
+    val isEdit = initialName.isNotEmpty()
+    val canConfirm = name.isNotBlank() && nameError == null && keywordError == null &&
+        !(isEdit && unchangedName && unchangedKeywords)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { if (it.length <= FilingPolicy.MAX_NAME_LENGTH + 10) name = it },
-                label = { Text("폴더 이름") },
-                singleLine = true,
-                isError = name.isNotBlank() && nameError != null,
-                supportingText = {
-                    Text(
-                        text = if (name.isNotBlank() && nameError != null) nameError
-                        else "${FilingPolicy.MAX_NAME_LENGTH}자 이하",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= FilingPolicy.MAX_NAME_LENGTH + 10) name = it },
+                    label = { Text("폴더 이름") },
+                    singleLine = true,
+                    isError = name.isNotBlank() && nameError != null,
+                    supportingText = {
+                        Text(
+                            text = if (name.isNotBlank() && nameError != null) nameError
+                            else "${FilingPolicy.MAX_NAME_LENGTH}자 이하",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = keywords,
+                    onValueChange = {
+                        if (it.length <= FolderAutoClassifier.MAX_KEYWORDS_LENGTH + 40) keywords = it
+                    },
+                    label = { Text("자동 분류 키워드 (쉼표로 구분)") },
+                    placeholder = { Text("예: 테, 프레임, 브릿지, RB") },
+                    isError = keywordError != null,
+                    supportingText = {
+                        Text(
+                            text = keywordError ?: (
+                                "사진에서 이 단어를 읽으면 이 폴더를 추천합니다 · " +
+                                    "최대 ${FolderAutoClassifier.MAX_KEYWORD_COUNT}개 / ${FolderAutoClassifier.MAX_KEYWORDS_LENGTH}자"
+                            ),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    minLines = 1,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(FilingPolicy.normalizeName(name)) },
+                onClick = {
+                    onConfirm(
+                        FilingPolicy.normalizeName(name),
+                        FolderAutoClassifier.normalizeKeywords(keywords)
+                    )
+                },
                 enabled = canConfirm
             ) { Text(confirmLabel) }
         },

@@ -4,7 +4,7 @@
 
 - **안건 (노션)**: [업무용 사진촬영어플](https://app.notion.com/p/43b000b883c88030a481efe740cafed9)
 - **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색
-- **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1 · WorkManager 2.9.1
+- **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1(v3) · WorkManager 2.9.1 · ML Kit `text-recognition-korean` 16.0.1(온디바이스 한글+라틴 OCR)
 
 ## 역할 분담
 
@@ -18,6 +18,12 @@
 
 ## 변경 이력
 
+- **0.1.4** (`versionCode 5`) — **온디바이스 한국어 OCR 자동 폴더 분류 추천**:
+  - **폴더별 자동 분류 키워드 & 안경원 예시 프리셋(영문 중심)**: `folders.keywords` 컬럼 추가(Room v2→v3 `Migration(2, 3)` — `folders` 테이블 재생성으로 기존 폴더·사진 데이터 보존). 폴더 추가/수정 다이얼로그(`FolderNameDialog`·피커의 새 폴더)에서 쉼표로 구분한 키워드를 입력·수정할 수 있다. 실무에서 가장 많이 찍는 렌즈(안경렌즈 봉투·콘택트 박스)를 맨 앞에 두고 영문 브랜드·품명·규격·굴절률 키워드를 가장 촘촘하게 담아 첫 설치·업데이트 때 기본 폴더와 충돌 없이 **안경원 실무 예시 프리셋**을 한 번만 시드한다 — `렌즈·봉투`(굴절률 1.56·1.60·1.67·1.74, 도수/규격 SPH·CYL·AX·AXIS·ADD·PD·EP·BC·DIA·PRISM, 브랜드/라인업 ZEISS·HOYA·ESSILOR·NIKON·CHEMI·TOKAI·SEIKO·RODENSTOCK·NULUX·VARILUX·CLEARVIEW·TRANSITIONS·SENSITY·ACUVUE·ALCON·COOPER·BIOFINITY·OASYS·B&L, 렌즈·누진·변색·단초점·굴절률·콘택트·난시), `안경테`(RB, TF, GG, PR, OO, OAKLEY, RAY-BAN, TOM FORD, GUCCI, LINDBERG, SILHOUETTE, TITANIUM, FRAME, MADE IN, CE, 테, 프레임, 메탈, 뿔테), `영수증·서류`(TAX, VAT, INVOICE, RECEIPT, ORDER, TOTAL, CARD, 영수증, 거래명세서, 합계, 부가세, 사업자). 모두 일반 폴더라 자유롭게 수정·삭제·키워드 추가가 가능하고, 같은 이름의 폴더가 있으면 건드리지 않는다.
+  - **한국어 OCR 기반 폴더 추천**: ML Kit `com.google.mlkit:text-recognition-korean:16.0.1`(한글+라틴 내장 모델, 기존 라틴 단독 의존성 대체 — 에셋 중복 충돌 방지)로 사진 글자를 읽고, 순수 Kotlin `FolderAutoClassifier` 가 각 폴더 키워드와 비교(대소문자·공백 무시, 한글 조사 부분 매칭, 영문 단어/접두사(4자+)/부분(5자+) 일치·구두점 변형 무시, 키워드 길이+매칭 수 점수)해 최고 점수 폴더와 일치 키워드를 돌려준다. `TextRecognizer`·`Bitmap` 은 취소·예외와 무관하게 `NonCancellable` 대기 뒤 `close()`/`recycle()`.
+  - **원탭 추천 저장**: 촬영 직후 빠른 분류 카드(1장·연속 촬영 N장 묶음 모두, 최근 최대 6장 OCR 합산)에 **`📁 추천: [폴더명]`** 버튼을 띄워 탭 1번으로 추천 폴더 + OCR 제품 코드 후보와 함께 바로 영구 파일링. 폴더 저장·이동 다이얼로그(임시 보관함 `폴더로`·사진 상세·파일링 다중 선택 `이동`)에도 추천 행과 추천 폴더 강조를 넣었고, 사진 상세에는 자동 분류 추천 카드와 파일링 사진의 `폴더 이동` 재분류를 추가했다. 폴더 키워드를 고치면 이미 읽어 둔 OCR 텍스트로 추천을 다시 계산한다.
+  - **보관함 선택 정리**: `VaultScreen` 다중 선택 중 필터·탭·목록이 바뀌면 화면에 보이지 않는 선택 ID 를 `SelectionPolicy.retainVisible` 로 걷어내고, 일괄 작업도 현재 보이는 선택만 대상으로 한다(`FilingScreen` 검색·폴더 변경에도 동일).
+  - **검증**: sqlite-jdbc 로 실제 SQLite 에서 `MIGRATION_2_3`(기존 폴더·사진 보존, `keywords TEXT NOT NULL`, 프리셋 비충돌 시드, AUTOINCREMENT 연속)과 v1→v2→v3 연쇄 마이그레이션을 검증하는 `WorkCamDatabaseMigrationTest` 추가. 위험 권한 추가 0건, `INTERNET` 제거·`allowBackup=false`·`arm64-v8a` 16KB 정렬 유지. `versionCode=5`, `versionName=0.1.4`.
 - **0.1.3** (`versionCode 4`) — **만기 없는 파일링(폴더) 공간 + 제품 코드**:
   - **파일링(폴더) 공간**: 보관함 상단 탭 `임시 보관 (7일)` ↔ `파일링 (폴더)` 로 두 공간을 분리. Room v2 로 안전 마이그레이션(`folders` 테이블 + `photos.folderId`/`expiresAt` nullable + `photos.productCode`, 데이터 보존·기존 임시보관 사진 유지). 기본 폴더(`기본 폴더`, 삭제 불가) 외에 **새 폴더 추가 / 이름 변경 / 삭제**(삭제 확인 다이얼로그에 소속 사진 건수 명시, 원본·썸네일·DB 행 동시 정리). 폴더별 3열 그리드로 모아 보기, 다중 선택 **공유(`FileProvider`)·갤러리 내보내기(`MediaStore`)·삭제**. 파일링 사진은 만기 없는 영구 보관으로 **만료 스캔·자동 삭제·임시보관 전체 삭제에서 항상 제외**(SQL + `ExpiryPolicy.isExpirySubject` 이중 가드, 단위 테스트 검증).
   - **분류 흐름 연결**: 빠른 분류 카드(1장·연속 촬영 N장 묶음 모두)에 **`📁 폴더 저장`** 액션 추가 → 폴더 선택(또는 즉석 새 폴더 추가) 다이얼로그에서 바로 영구 파일링. 임시 보관함 다중 선택의 **`폴더로`** 및 사진 상세의 **`폴더 저장`** 으로도 이동 가능(만료 임박·만료됨 사진도 즉시 만료 대상에서 제외).
@@ -48,7 +54,7 @@
 - **모아 보기·내보내기**: 폴더 칩으로 폴더를 고르면 3열 `LazyVerticalGrid` 로 사진을 보여 준다(썸네일은 `ThumbnailLoader` 축소 디코딩 + LruCache). 길게 누르기/`선택` → 다중 선택 → `공유`(`FileProvider` `ACTION_SEND_MULTIPLE`), `갤러리`(`MediaStore` 로 복사, **파일링 사진은 폴더에 그대로 유지**), `삭제`. 사진 상세에서도 공유·갤러리 저장·삭제 가능.
 - **제품 코드(품번·모델코드)**: `photos.productCode`(nullable)에 저장.
   - **직접 입력·수정**: `📁 폴더 저장` 다이얼로그와 사진 상세의 `제품 코드` 카드(`입력`/`수정`)에서 입력. 앞뒤 공백 제거·대문자 통일, 비우면 코드 없음(null), 최대 24자.
-  - **자동 인식 제안**: 온디바이스 **ML Kit Text Recognition v2**(라틴·숫자 모델 내장, Play Services·인터넷 불필요)로 사진을 최대 2048px 로 축소 디코딩해 글자를 읽고, 순수 정규식 `ProductCodeParser` 가 제품 코드 후보를 추출해 **제안 칩**으로 보여 준다(누르면 입력칸에 채워짐). 예: `RB5154`, `TF5401-F`, `GG0061O`, `49□21-145`(박스 `□/ㅁ/口`·대시 변형 표준화). 날짜(`2026-12-20`)·순수 숫자·영문 단어·4자 미만 토큰은 제외. OCR 실패·글자 없음이면 아무것도 제안하지 않고 직접 입력은 그대로 가능(인식기·비트맵은 즉시 해제).
+  - **자동 인식 제안**: 온디바이스 **ML Kit Text Recognition v2 한국어 모델**(`text-recognition-korean`, 한글+라틴 내장, Play Services·인터넷 불필요)로 사진을 최대 2048px 로 축소 디코딩해 글자를 읽고, 순수 정규식 `ProductCodeParser` 가 제품 코드 후보를 추출해 **제안 칩**으로 보여 준다(누르면 입력칸에 채워짐). 예: `RB5154`, `TF5401-F`, `GG0061O`, `49□21-145`(박스 `□/ㅁ/口`·대시 변형 표준화). 날짜(`2026-12-20`)·순수 숫자·영문 단어·4자 미만 토큰은 제외. OCR 실패·글자 없음이면 아무것도 제안하지 않고 직접 입력은 그대로 가능(취소·예외 시에도 작업 완료를 기다려 인식기·비트맵 해제).
   - **따로 보이는 배지**: 파일링 그리드 타일 위(하단)와 사진 상세에 **모노스페이스 코드 배지**로 표시. 임시 보관함 카드에도 코드가 있으면 배지로 보인다.
   - **제품 코드 검색**: 파일링 공간 상단 검색칸에 코드 일부를 입력하면(대소문자·공백 무시 부분 일치) **전체 폴더에서** 일치하는 사진을 바로 보여 주고, 검색 결과 타일에 폴더 이름을 함께 표시한다. 검색 결과도 다중 선택 공유·갤러리·삭제 가능.
 - **분류 흐름 연결**:
@@ -57,10 +63,19 @@
 - **만료 제외 안정장치**: `PhotoDao` 의 만료 조회(`findDueForExpiry`, `getExpiredTemp`), `getAllTemp`, 관찰 쿼리가 모두 `folderId IS NULL` 로 한정되며, `PhotoRepository.scanAndPurgeExpired`·`extendOrKeep`·`confirmKeep` 와 `ExpiryPolicy.isExpirySubject(folderId, expiresAt)` 가 한 번 더 거른다. `isPurgeDue(null, …)` 는 항상 false. 단위 테스트(`PhotoRepositoryFilingTest`, `ExpiryPolicyTest`, `DeleteAllPolicyTest`)로 검증.
 - **Room v2 안전 마이그레이션**: `Migration(1, 2)` — `folders` 테이블 생성 + 기본 폴더 시드, `photos` 를 `expiresAt` nullable·`folderId`·`productCode` 포함 스키마로 재생성하며 기존 행을 그대로 이전(임시보관 사진은 `folderId=NULL` 로 7일 규칙 유지). 파일링 사진을 잃지 않도록 `fallbackToDestructiveMigration` 제거.
 
+### 2-1. 자동 폴더 분류 추천 (온디바이스 한국어 OCR + 폴더 키워드)
+
+- **폴더 자동 분류 키워드**: `folders.keywords`(쉼표 구분 문자열). 파일링(폴더) 화면의 `새 폴더`·`수정` 다이얼로그와 폴더 저장/이동 피커의 `새 폴더 만들고 저장` 에서 키워드를 입력·수정한다(키워드 1개 20자·최대 40개·전체 500자, 중복은 대소문자 무시해 제거). 폴더 헤더에 현재 키워드가 보인다.
+- **안경원 실무 예시 프리셋(영문 중심 · 렌즈 우선)**: 새 DB 생성과 v2→v3 마이그레이션 때 기본 폴더(`기본 폴더`)와 충돌하지 않게 한 번만 시드한다. 가장 많이 찍는 렌즈를 맨 앞에 두고 키워드를 40개까지 촘촘히 담았다 — `렌즈·봉투`(굴절률 1.56, 1.60, 1.67, 1.74 / 도수·규격 SPH, CYL, AX, AXIS, ADD, PD, EP, BC, DIA, PRISM / 브랜드·라인업 ZEISS, HOYA, ESSILOR, NIKON, CHEMI, TOKAI, SEIKO, RODENSTOCK, NULUX, VARILUX, CLEARVIEW, TRANSITIONS, SENSITY, ACUVUE, ALCON, COOPER, BIOFINITY, OASYS, B&L / 렌즈, 누진, 변색, 단초점, 굴절률, 콘택트, 난시), `안경테`(RB, TF, GG, PR, OO, OAKLEY, RAY-BAN, TOM FORD, GUCCI, LINDBERG, SILHOUETTE, TITANIUM, FRAME, MADE IN, CE, 테, 프레임, 메탈, 뿔테), `영수증·서류`(TAX, VAT, INVOICE, RECEIPT, ORDER, TOTAL, CARD, 영수증, 거래명세서, 합계, 부가세, 사업자). 모두 `isDefault=false` 인 일반 폴더라 자유롭게 수정·삭제·키워드 변경이 가능하고, 같은 이름의 폴더가 이미 있으면 중복 생성하지 않는다.
+- **매칭 규칙(`FolderAutoClassifier`, 순수 Kotlin)**: OCR 원문(한글+영문)과 키워드를 대소문자·공백 무시로 비교한다. 한글 키워드는 조사·띄어쓰기 변형을 잡도록 공백을 뺀 부분 문자열로 찾는다. 영문·숫자 키워드는 구두점·공백 변형을 흡수해서(`RAY-BAN` = `RAY BAN` = `RAYBAN`, `TOM FORD`, `B&L` = `BL`) ① 단어 일치(숫자와 붙은 품번 허용: `RB` → `RB5154`, `AX` → `AX180`) ② 접두사 일치(4자 이상: `FRAME` → `FRAMES`, `TRANSITION` → `TRANSITIONS`) ③ 부분 일치(5자 이상: `NULUX` ⊂ `HOYANULUX`) 순으로 본다. 짧은 약어는 다른 영단어 안에 우연히 들어간 경우를 막는다(`RB` ⊂ `BURBERRY`, `PR` ⊂ `PRODUCT`, `CE` ⊂ `ACETATE`, `ADD` ⊂ `ADDRESS` 제외). 점수 = 맞은 키워드 길이+1 합, 동점이면 맞은 키워드 수 → 가장 긴 키워드 → 폴더 순서로 최고 1순위를 고르고, 맞은 키워드 목록과 점수를 함께 돌려준다.
+- **촬영 직후 원탭 추천**: 빠른 분류 카드(1장·연속 촬영 N장 모두)가 이번 촬영 묶음(최근 최대 6장)의 OCR 텍스트를 합산해 **`📁 추천: [폴더명]`** 버튼을 띄운다. 탭 1번으로 추천 폴더에 바로 영구 파일링하며, 함께 읽은 OCR 제품 코드 후보 1순위도 제품 코드로 저장한다(연속 촬영 중에는 220ms 디바운스 뒤 묶음 전체를 한 번에 OCR).
+- **보관함·상세·폴더 이동 재분류**: 폴더 저장/이동 다이얼로그에 추천 행(`📁 추천: [폴더명] · 일치 키워드`)과 추천 폴더 강조 `추천` 배지가 뜬다. 사진 상세에는 자동 분류 추천 카드(추천 폴더로 저장/이동)가 있고, 파일링 사진은 `폴더 이동` 으로 다른 폴더로 재분류할 수 있다. 파일링 공간 다중 선택에도 `이동` 을 추가했다. 폴더 이름·키워드를 바꾸면 이미 읽어 둔 OCR 텍스트로 추천을 즉시 다시 계산한다.
+- **보관함 선택 정리**: `VaultScreen` 다중 선택 중 필터·공간 탭·목록이 바뀌면 `SelectionPolicy.retainVisible` 로 화면에 보이지 않는 선택 ID 를 제거하고, 일괄 작업도 현재 보이는 선택만 대상으로 한다. `FilingScreen` 도 폴더/검색 변경 시 같은 규칙을 따른다.
+
 ### 3. 저장 분리 · 압축 · 백업 제외
 
 - 촬영 원본은 CameraX `OutputFileOptions` 로 `cacheDir/workcam_raw` 에 받은 뒤 즉시 `filesDir/workcam/` 로 압축 저장 — **공용 갤러리(미디어 스캐너)에 노출되지 않는다.**
-- 보관함 썸네일은 `filesDir/workcam_thumbs/`, 메타데이터(촬영·만료 시각·상태·해상도·용량·폴더·제품 코드)는 Room DB(`workcam.db`, v2)의 `photos`·`folders` 테이블. 파일링 사진도 같은 `filesDir/workcam/` 안에 저장되고 FileProvider 노출 경로도 그대로 하나다.
+- 보관함 썸네일은 `filesDir/workcam_thumbs/`, 메타데이터(촬영·만료 시각·상태·해상도·용량·폴더·제품 코드·폴더 키워드)는 Room DB(`workcam.db`, v3)의 `photos`·`folders` 테이블. 파일링 사진도 같은 `filesDir/workcam/` 안에 저장되고 FileProvider 노출 경로도 그대로 하나다.
 - **적정 해상도 압축 옵션**(설정 탭):
   - 업무용 1600px (권장) — 최대 1600px · 품질 82%
   - 용량 절약 1080px — 최대 1080px · 품질 75%
@@ -107,7 +122,7 @@
 - `CAMERA` — 촬영(첫 화면에서 요청).
 - `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) — Android 9 이하에서 갤러리 저장 시에만 조건부 요청.
 - WorkManager 라이브러리가 합쳐 넣는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`ACCESS_NETWORK_STATE` 는 주기 정리 초기화·재예약에 필요해 유지하고, 쓰지 않는 `FOREGROUND_SERVICE` 는 매니페스트에서 `tools:node="remove"` 로 걷어냈다.
-- 제품 코드 OCR 용 `com.google.mlkit:text-recognition:16.0.1` 은 모델이 APK 에 내장된 **온디바이스** 인식이라 인터넷이 필요 없다. 라이브러리가 합쳐 넣는 `android.permission.INTERNET` 도 매니페스트에서 `tools:node="remove"` 로 걷어내 병합 매니페스트에 남지 않는다(위험 권한 추가 0건).
+- 제품 코드·폴더 자동 분류 OCR 용 `com.google.mlkit:text-recognition-korean:16.0.1`(한글+라틴 모델 내장)은 **온디바이스** 인식이라 인터넷이 필요 없다. 라이브러리가 합쳐 넣는 `android.permission.INTERNET` 도 매니페스트에서 `tools:node="remove"` 로 걷어내 병합 매니페스트에 남지 않는다(위험 권한 추가 0건). 기존 라틴 단독 `text-recognition` 은 같은 에셋이 겹치지 않도록 한국어 패키지로 대체했다.
 - 그 외 권한 없음(인터넷·연락처·위치·알림 없음). 공유는 `FileProvider` 읽기 권한 부여만 사용.
 
 ## 프로젝트 구조
@@ -118,20 +133,23 @@ app/src/main/java/com/kkabi/workcam/
 ├─ MainActivity.kt                       # Compose 진입점
 ├─ domain/                               # 순수 계산(Android 의존 없음)
 │  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙 + 파일링(만기 없음) 제외 가드
-│  ├─ FilingPolicy.kt                    # 파일링 폴더 이름 검증·기본 폴더 보호·삭제 확인 문구
+│  ├─ FilingPolicy.kt                    # 파일링 폴더 이름 검증·기본 폴더 보호·삭제 확인 문구·자동 분류 문구
+│  ├─ FolderAutoClassifier.kt            # 순수 Kotlin 폴더 자동 분류(키워드 파싱/검증·매칭·점수 1순위)
+│  ├─ FolderPresets.kt                   # 안경원 실무 예시 프리셋 폴더(안경테·렌즈·봉투·영수증·거래명세서)
+│  ├─ SelectionPolicy.kt                 # 다중 선택 유지(보이는 교집합)·전체 선택/해제
 │  ├─ ProductCodeParser.kt               # 제품 코드 후보 추출·입력 정리·검색 일치
 │  ├─ DeleteAllPolicy.kt                 # 임시보관 전체 삭제 규칙(파일링 제외·확인 문구·건수)
 │  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
-├─ data/                                 # Room v2
+├─ data/                                 # Room v3
 │  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED/FILED, folderId·productCode)
-│  ├─ FilingFolderEntity.kt (folders)
-│  ├─ PhotoDao.kt / FilingFolderDao.kt / WorkCamDatabase.kt (Migration 1→2)
-│  └─ PhotoRepository.kt                 # 등록·만료 스캔(파일링 제외)·연장·삭제·전체 삭제·갤러리·파일링/폴더·제품 코드
+│  ├─ FilingFolderEntity.kt (folders, keywords)
+│  ├─ PhotoDao.kt / FilingFolderDao.kt / WorkCamDatabase.kt (Migration 1→2·2→3·새 DB 프리셋 시드)
+│  └─ PhotoRepository.kt                 # 등록·만료 스캔(파일링 제외)·연장·삭제·전체 삭제·갤러리·파일링/폴더(키워드)·제품 코드
 ├─ ocr/
-│  ├─ ProductCodeOcr.kt                  # OCR 계약
-│  └─ MlKitProductCodeOcr.kt             # ML Kit Text Recognition v2 온디바이스(내장 모델)
+│  ├─ ProductCodeOcr.kt                  # OCR 계약(원문 텍스트+제품 코드 후보)
+│  └─ MlKitProductCodeOcr.kt             # ML Kit text-recognition-korean 온디바이스(한글+라틴 내장 모델)
 ├─ storage/
 │  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
@@ -143,11 +161,11 @@ app/src/main/java/com/kkabi/workcam/
 ├─ settings/SettingsStore.kt
 ├─ work/                                 # ExpiryCleanupWorker, ExpiryWorkScheduler
 └─ ui/                                   # WorkCamViewModel, WorkCamApp, theme, components, screens
-   ├─ components/                        # PhotoImage · ProductCodeUi(배지·입력·OCR 제안) · FolderDialogs(폴더 저장/이름)
-   ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow·📁 폴더 저장)
-   ├─ screens/VaultScreen.kt             # 임시 보관(7일): 공간 탭·배너·필터·다중 선택(폴더로)·전체 삭제
-   ├─ screens/FilingScreen.kt            # 파일링(폴더): 폴더 관리·제품 코드 배지 그리드·코드 검색·다중 선택
-   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장/연장/삭제 + 제품 코드 표시·수정
+   ├─ components/                        # PhotoImage · ProductCodeUi(배지·입력·OCR 제안) · FolderDialogs(폴더 저장/이동+추천·이름+키워드)
+   ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow·📁 추천: [폴더명] 원탭·📁 폴더 저장)
+   ├─ screens/VaultScreen.kt             # 임시 보관(7일): 공간 탭·배너·필터·다중 선택(폴더로)·선택 정리·전체 삭제
+   ├─ screens/FilingScreen.kt            # 파일링(폴더): 폴더 관리(키워드)·제품 코드 배지 그리드·코드 검색·다중 선택(이동)
+   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장·이동/연장/삭제 + 제품 코드·자동 분류 추천 카드
    └─ screens/SettingsScreen.kt          # 압축 옵션·만료·파일링·제품 코드 안내·통계
 ```
 
@@ -162,11 +180,15 @@ app/src/main/java/com/kkabi/workcam/
 ./gradlew assembleRelease        # release APK (keystore.properties 있으면 고정 서명, 없으면 debug 서명 폴백)
 ```
 
-단위 테스트(`app/src/test/...`):
+단위 테스트(`app/src/test/...`, 15파일 95개):
 
 - `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점 + **파일링(`folderId!=null`)·만기 없음(`expiresAt=null`) 사진은 만료·삭제 대상이 아님** 검증
 - `FilingPolicyTest` — 폴더 이름 정리·검증(빈 값·길이·중복), 기본 폴더 삭제 금지, 폴더 삭제 확인 문구·건수·안내 메시지
 - `ProductCodeParserTest` — 제품 코드 후보(`RB5154`·`TF5401-F`·`GG0061O`·`49□21-145`) 추출, 박스/대시 변형 표준화, 날짜·숫자·영문 단어·짧은 토큰 제외, 중복 제거·개수 제한, 입력 정리·검색 일치
+- `FolderAutoClassifierTest` — 키워드 파싱·정규화·검증(쉼표/세미콜론/줄바꿈·중복 제거·길이 제한), 한글 조사/공백 무시, 영문 대소문자·구두점 변형 무시(`RAY-BAN`=`RAYBAN`=`ray ban`, `B&L`=`BL`), 영문 단어/접두사(4자+)/부분(5자+) 일치와 짧은 약어 오매칭 방지(`RB` 는 `RB5154` 만, `BURBERRY`·`PRODUCT`·`ACETATE`·`ADDRESS` 제외), 점수/매칭 수 동점 처리, 여러 장 텍스트 합산, 영문 중심 안경원 예시 프리셋 3종 분류
+- `PhotoRepositoryFolderKeywordsTest` — 폴더 추가·수정 시 키워드 정리·검증·저장, null 인자는 기존 키워드 유지, 저장된 키워드가 자동 분류 추천에 쓰이는지 검증
+- `SelectionPolicyTest` — 필터·검색 변경 시 보이지 않는 선택 ID 제거, 전체 선택/해제, 보이는 선택만 일괄 작업 대상
+- `WorkCamDatabaseMigrationTest` — 실제 SQLite(테스트 전용 sqlite-jdbc)로 `MIGRATION_2_3` 실행: 기존 폴더·사진(임시보관·파일링·제품 코드) 보존, `keywords TEXT NOT NULL` 컬럼, 프리셋 비충돌 시드·중복 방지, AUTOINCREMENT 연속, v1→v2→v3 연쇄 마이그레이션, 시드 멱등성 검증
 - `DeleteAllPolicyTest` — 임시보관 전체 삭제 대상이 `PENDING`/`TEMP`/`EXPIRED` 이며 **파일링(`FILED`·`folderId!=null`)은 제외**, 0장 비활성, 건수 명시 확인 문구
 - `CaptureSessionPolicyTest` — 연속 촬영 묶음 누적(중복 방지·촬영 순서)·일부/전체 정리 시 제거·보관함 DB 에서 사라진 ID 자동 필터링·카드 닫기 초기화·2장 이상 `ACTION_SEND_MULTIPLE` 다중 공유 ID 전달·배지/버튼 문구
 - `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 임시보관 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
@@ -189,7 +211,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=4`, `versionName=0.1.3`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=5`, `versionName=0.1.4`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -200,6 +222,6 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 1차 구현(0.1.0)·0.1.1·0.1.2 이후 0.1.3 변경(만기 없는 파일링(폴더) 공간 + 제품 코드 OCR 제안·배지·검색)이며, 실기기 카메라·갤러리·공유 시트·OCR 제안·Room v1→v2 마이그레이션(기존 설치 위 덮어쓰기 업데이트) 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
-- 온디바이스 OCR 은 라틴·숫자 내장 모델만 포함한다(한글 모델 미포함, 제품 코드 영숫자 인식에 충분). 인식 품질은 사진 각도·조명에 따라 달라질 수 있어 제안 칩은 참고용이며, 최종 코드는 사용자가 입력칸에서 직접 확인·수정한다.
+- 이번 PR 은 0.1.3 이후 0.1.4 변경(온디바이스 한국어 OCR 기반 자동 폴더 분류 추천 + 보관함 선택 정리)이며, 실기기 카메라·갤러리·공유 시트·한국어 OCR 추천 정확도·Room v1/v2→v3 마이그레이션(기존 설치 위 덮어쓰기 업데이트) 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
+- 온디바이스 OCR 은 ML Kit 한국어 모델(한글+라틴·숫자 내장)을 쓴다. 사진 각도·조명·인쇄 품질에 따라 인식률이 달라질 수 있어 자동 분류 추천과 제품 코드 제안은 참고용이며, 저장 전 추천 키워드·폴더를 확인하고 키워드를 자기 매장에 맞게 수정하는 것이 좋다. OCR 처리 중에는 최근 최대 6장만 읽어 지연을 묶어 둔다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.
