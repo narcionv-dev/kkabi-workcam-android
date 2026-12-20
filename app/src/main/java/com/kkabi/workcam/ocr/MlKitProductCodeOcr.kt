@@ -9,6 +9,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.kkabi.workcam.domain.ProductCodeParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -30,7 +31,15 @@ class MlKitProductCodeOcr : ProductCodeOcr {
                 TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             try {
                 val image = InputImage.fromBitmap(bitmap, 0)
-                val result = recognizer.process(image).await()
+                val task = recognizer.process(image)
+                val result = try {
+                    task.await()
+                } catch (e: CancellationException) {
+                    // 다이얼로그가 닫혀 취소돼도 ML Kit 작업이 비트맵을 읽는 중일 수 있으므로,
+                    // 작업이 끝난 뒤에 비트맵·인식기를 해제하도록 여기서 한 번 더 기다린다.
+                    withContext(NonCancellable) { runCatching { task.await() } }
+                    throw e
+                }
                 ProductCodeParser.extractCandidates(result.text, limit)
             } catch (e: CancellationException) {
                 throw e

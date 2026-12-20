@@ -65,6 +65,12 @@ android {
         applicationId = "com.kkabi.workcam"
         minSdk = 26
         targetSdk = 35
+        // 16KB 페이지 크기 기기(Android 15+) 지원: 64비트 ARM(arm64-v8a) 전용으로 빌드한다.
+        // ML Kit이 함께 배포하는 32비트(armeabi-v7a·x86) 기본 라이브러리는 LOAD 정렬이 4KB(0x1000)라
+        // 16KB 정렬을 통과하지 못한다. 제외하면 모든 .so가 0x4000(16KB) 정렬이고 APK 용량도 크게 줄어든다.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -73,6 +73,7 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 11파일(78개)
 - Room 스키마 변경 시 destructive migration 금지 — 파일링 사진은 만기 없는 영구 보관이므로 반드시 안전한 Migration 추가.
 - 7일 만료 사진이 백업으로 되살아나지 않게 `allowBackup=false`·`data_extraction_rules.xml` 유지.
 - 서명 키·비밀번호는 저장소에 커밋하지 않는다(시크릿/`keystore.properties`만).
+- 16KB 페이지 정렬: ML Kit 기본 라이브러리 중 32비트(armeabi-v7a·x86) `libmlkit_google_ocr_pipeline.so` 는 LOAD 정렬이 4KB(0x1000)라 `abiFilters = arm64-v8a` 단독 빌드(모든 `.so` 0x4000 정렬·APK 용량 절감). `zipalign -P 16 -c` 통과 유지.
 - 앱 업데이트 호환을 위해 고정 서명 키를 바꾸지 않는다.
 
 ## 갱신 규칙
