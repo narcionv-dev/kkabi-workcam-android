@@ -289,4 +289,88 @@ class PlaceQuantityTest {
         assertEquals(CompanyClassifier.REASON_MANUAL, updated.companyReason)
         assertEquals("L007MGZ2HM", dao.rows.getValue(1L).lot)
     }
+
+    @Test
+    fun updateLotRecord_keepsCompanyReasonWhenCompanyIsUnchanged() = runBlocking {
+        val root = tempFolder.newFolder("lot-keep-reason")
+        val photo = tempPhoto(1).copy(
+            company = ContactLensCompany.COOPER_VISION.storageValue,
+            companyReason = "gtin:00195071443709",
+            productName = "Biofinity toric"
+        )
+        seedFiles(root, listOf(photo))
+        val dao = FakePhotoDao(listOf(photo))
+        val folders = FakeFilingFolderDao(listOf(FilingFolderEntity(id = 1, name = "기본 폴더", createdAt = 1, isDefault = true)))
+        val (repository, _, _) = newRepo(root, dao, folders)
+
+        // 회사는 그대로 두고 제품라인·LOT 만 수정 → 추천 근거(gtin:…) 유지, manual 로 덮어쓰지 않는다.
+        val updated = repository.updateLotRecord(
+            photoId = 1L,
+            rawLot = "310965200590090017",
+            rawGtin = "00195071443709",
+            rawExpiry = "2030-04-30",
+            rawCompany = ContactLensCompany.COOPER_VISION.storageValue,
+            rawProductName = "biofinity sphere"
+        )!!
+        assertEquals(ContactLensCompany.COOPER_VISION.storageValue, updated.company)
+        assertEquals("gtin:00195071443709", updated.companyReason)
+        assertEquals("Biofinity sphere", updated.productName)
+        assertEquals("Biofinity sphere", dao.rows.getValue(1L).productName)
+        assertEquals("gtin:00195071443709", dao.rows.getValue(1L).companyReason)
+
+        // 회사를 바꿀 때만 manual 로 기록된다.
+        val changed = repository.updateLotRecord(
+            photoId = 1L,
+            rawLot = "310965200590090017",
+            rawGtin = "00195071443709",
+            rawExpiry = "2030-04-30",
+            rawCompany = ContactLensCompany.ALCON.storageValue,
+            rawProductName = "TOTAL 30"
+        )!!
+        assertEquals(ContactLensCompany.ALCON.storageValue, changed.company)
+        assertEquals(CompanyClassifier.REASON_MANUAL, changed.companyReason)
+        assertEquals("TOTAL 30", changed.productName)
+    }
+
+    @Test
+    fun updateLotRecord_invalidGtinKeepsPrevious_andProductLineCanBeCleared() = runBlocking {
+        val root = tempFolder.newFolder("lot-invalid-gtin")
+        val photo = tempPhoto(1).copy(
+            gtin = "00195071443709",
+            company = ContactLensCompany.COOPER_VISION.storageValue,
+            companyReason = "gtin:00195071443709",
+            productName = "Biofinity toric"
+        )
+        seedFiles(root, listOf(photo))
+        val dao = FakePhotoDao(listOf(photo))
+        val folders = FakeFilingFolderDao(listOf(FilingFolderEntity(id = 1, name = "기본 폴더", createdAt = 1, isDefault = true)))
+        val (repository, _, _) = newRepo(root, dao, folders)
+
+        // 체크디짓이 틀린 GTIN 은 기존 값을 지우지 않고 보존한다.
+        val invalidGtin = repository.updateLotRecord(
+            photoId = 1L,
+            rawLot = "310965200590090017",
+            rawGtin = "00195071443700",
+            rawExpiry = "2030-04-30",
+            rawCompany = ContactLensCompany.COOPER_VISION.storageValue,
+            rawProductName = ""
+        )!!
+        assertEquals("00195071443709", invalidGtin.gtin)
+        assertEquals("00195071443709", dao.rows.getValue(1L).gtin)
+        assertNull("빈 제품라인은 지운다", invalidGtin.productName)
+        assertNull(dao.rows.getValue(1L).productName)
+
+        // rawProductName = null(미지정) 이면 기존 제품명 유지, GTIN 빈 문자열은 지운다.
+        dao.rows[1L] = dao.rows.getValue(1L).copy(productName = "MyDay")
+        val kept = repository.updateLotRecord(
+            photoId = 1L,
+            rawLot = "310965200590090017",
+            rawGtin = "   ",
+            rawExpiry = "2030-04-30",
+            rawCompany = ContactLensCompany.COOPER_VISION.storageValue
+        )!!
+        assertEquals("MyDay", kept.productName)
+        assertNull(kept.gtin)
+        assertEquals("gtin:00195071443709", kept.companyReason)
+    }
 }

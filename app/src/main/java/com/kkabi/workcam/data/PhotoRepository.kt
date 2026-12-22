@@ -11,6 +11,7 @@ import com.kkabi.workcam.domain.LabelRecognizer
 import com.kkabi.workcam.domain.LotParser
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.ProductCodeParser
+import com.kkabi.workcam.domain.ProductLineNormalizer
 import com.kkabi.workcam.domain.RecognizedLabel
 import com.kkabi.workcam.storage.GalleryExport
 import com.kkabi.workcam.storage.PhotoFiles
@@ -442,21 +443,42 @@ class PhotoRepository(
         changed
     }
 
-    /** 사용자가 사진 상세에서 LOT 기록(LOT·GTIN·EXP·회사)을 직접 고친다. */
+    /**
+     * 사용자가 사진 상세에서 LOT 기록(LOT·GTIN·EXP·회사·제품라인)을 직접 고친다.
+     * - 회사를 바꾸지 않고 저장하면 기존 `companyReason`(추천 근거)을 그대로 유지한다.
+     * - 체크디짓이 틀린 GTIN 이 들어오면 기존 GTIN 을 지우지 않고 보존한다(사진 상세 UI 에서 먼저 안내·차단).
+     * - [rawProductName] 이 null 이면 기존 제품명을 유지하고, 빈 문자열이면 지운다.
+     */
     suspend fun updateLotRecord(
         photoId: Long,
         rawLot: String?,
         rawGtin: String?,
         rawExpiry: String?,
-        rawCompany: String?
+        rawCompany: String?,
+        rawProductName: String? = null
     ): PhotoEntity? = withContext(Dispatchers.IO) {
         val photo = dao.findById(photoId) ?: return@withContext null
         val lot = LotParser.sanitizeInput(rawLot)
-        val gtin = rawGtin?.trim()?.takeIf { it.isNotEmpty() }?.let { GtinParser.normalize(it) }
+        val rawGtinTrimmed = rawGtin?.trim().orEmpty()
+        val gtin = when {
+            rawGtinTrimmed.isEmpty() -> null
+            else -> GtinParser.normalize(rawGtinTrimmed) ?: photo.gtin
+        }
         val expiry = rawExpiry?.trim()?.takeIf { it.isNotEmpty() }
         val company = ContactLensCompany.fromStorage(rawCompany)
         val companyValue = company?.storageValue ?: photo.company
-        val companyReason = if (company != null) CompanyClassifier.REASON_MANUAL else photo.companyReason
+        val previousCompany = photo.lotCompany
+        val companyChanged = company != null && company != previousCompany
+        val companyReason = when {
+            company == null -> photo.companyReason
+            companyChanged -> CompanyClassifier.REASON_MANUAL
+            else -> photo.companyReason
+        }
+        val productName = if (rawProductName == null) {
+            photo.productName
+        } else {
+            ProductLineNormalizer.normalizeProductName(rawProductName)
+        }
         val lotSource = if (lot != null) LabelRecognizer.SOURCE_MANUAL else null
         dao.updateLotFields(
             id = photoId,
@@ -466,7 +488,7 @@ class PhotoRepository(
             company = companyValue,
             lotSource = lotSource,
             companyReason = companyReason,
-            productName = photo.productName
+            productName = productName
         )
         photo.copy(
             lot = lot,
@@ -474,7 +496,8 @@ class PhotoRepository(
             gtin = gtin,
             company = companyValue,
             companyReason = companyReason,
-            lotSource = lotSource
+            lotSource = lotSource,
+            productName = productName
         )
     }
 

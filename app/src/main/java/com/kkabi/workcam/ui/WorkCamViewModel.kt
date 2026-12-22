@@ -100,9 +100,19 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         _filingSearch.value = _filingSearch.value.copy(query = rawQuery)
     }
 
-    /** 파일링 화면 회사 필터를 바꾼다 — null 이면 전체. */
+    /** 파일링 화면 회사 필터를 바꾼다 — null 이면 전체. 회사를 바꾸면 제품라인 서브칩 필터도 초기화한다. */
     fun setFilingCompanyFilter(company: ContactLensCompany?) {
-        _filingSearch.value = _filingSearch.value.copy(companyFilter = company?.storageValue)
+        _filingSearch.value = _filingSearch.value.copy(
+            companyFilter = company?.storageValue,
+            productLineFilter = null
+        )
+    }
+
+    /** 파일링 화면 제품라인 서브칩 필터를 바꾼다 — null 이면 해당 회사의 전체. */
+    fun setFilingProductLineFilter(productLine: String?) {
+        _filingSearch.value = _filingSearch.value.copy(
+            productLineFilter = productLine?.trim()?.takeIf { it.isNotEmpty() }
+        )
     }
 
     /**
@@ -409,16 +419,19 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 사진 상세에서 LOT·GTIN·EXP·회사를 직접 수정한다. */
+    /** 사진 상세에서 LOT·GTIN·EXP·회사·제품라인을 직접 수정한다. */
     fun updateLotRecord(
         photoId: Long,
         rawLot: String?,
         rawGtin: String?,
         rawExpiry: String?,
-        rawCompany: String?
+        rawCompany: String?,
+        rawProductName: String? = null
     ) {
         viewModelScope.launch {
-            val updated = repository.updateLotRecord(photoId, rawLot, rawGtin, rawExpiry, rawCompany)
+            val updated = repository.updateLotRecord(
+                photoId, rawLot, rawGtin, rawExpiry, rawCompany, rawProductName
+            )
             _message.value = when {
                 updated == null -> "사진을 찾을 수 없습니다."
                 updated.lot == null && updated.gtin == null && updated.productExpiry == null ->
@@ -594,7 +607,11 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         for ((photo, file) in entries) {
             val result = graph.productCodeOcr.recognize(file)
             val barcode = runCatching { graph.barcodeReader.scan(file) }.getOrNull()
-            val label = LabelRecognizer.recognize(result.rawText, barcode?.rawValue)
+            val label = LabelRecognizer.recognize(
+                ocrText = result.rawText,
+                barcodeRaw = barcode?.rawValue,
+                barcodeRawValues = barcode?.candidates?.map { it.rawValue }.orEmpty()
+            )
             if (result.rawText.isNotBlank()) texts += result.rawText
             if (result.productCodes.isNotEmpty()) latestCodes = result.productCodes
             latestLabel = label
@@ -609,10 +626,16 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
                 mergeDuplicate = mergeDuplicates
             )
             when (outcome) {
-                is LotRecordResult.Saved -> savedPhoto = outcome.photo
+                is LotRecordResult.Saved -> {
+                    savedPhoto = outcome.photo
+                    if (label.hasMultipleCandidates) {
+                        _message.value = multiCandidateMessage(label)
+                    }
+                }
                 is LotRecordResult.Merged -> {
                     savedPhoto = outcome.keptPhoto
-                    _message.value = "같은 GTIN·LOT 기록이라 수량을 ${outcome.keptPhoto.quantity}(으)로 합쳤습니다."
+                    _message.value = "같은 GTIN·LOT 기록이라 수량을 ${outcome.keptPhoto.quantity}(으)로 합쳤습니다." +
+                        if (label.hasMultipleCandidates) " · 한 컷에서 후보 ${label.candidateCount}건 감지" else ""
                 }
                 is LotRecordResult.NotFound -> Unit
             }
@@ -624,6 +647,10 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
             latestPhoto = savedPhoto
         )
     }
+
+    /** 한 컷에서 서로 다른 박스(2~5박스)의 GTIN·LOT 후보가 여러 건 잡혔을 때의 안내. */
+    private fun multiCandidateMessage(label: RecognizedLabel): String =
+        "한 컷에서 GTIN·LOT 후보 ${label.candidateCount}건을 감지했습니다. 대표 1건만 기록했으며, 다른 박스는 개별 촬영해 주세요."
 
     /** 파일링 결과 메시지 — 같은 GTIN+LOT 으로 수량이 합쳐진 경우를 함께 알린다. */
     private fun fileOutcomeMessage(folderName: String, changed: Int, merged: Int): String = when {

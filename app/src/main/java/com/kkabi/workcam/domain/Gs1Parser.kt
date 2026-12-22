@@ -2,6 +2,7 @@ package com.kkabi.workcam.domain
 
 import java.text.Normalizer
 import java.time.YearMonth
+import java.util.Locale
 
 /** GS1 바코드/OCR 에서 읽은 값. expiry 는 `yyyy-MM-dd`, lot 은 정리된 대문자 값이다. */
 data class Gs1Fields(
@@ -88,11 +89,8 @@ object Gs1Parser {
                     if (gtin == null) gtin = GtinParser.normalize(digits)
                 }
                 "17" -> {
-                    val digits = valueRaw.replace(Regex("[ \\t\\r\\n-]"), "")
-                        .filter { it in '0'..'9' }
-                    if (expiry == null && digits.length >= 6) {
-                        expiry = expiryFromYyMmDd(digits.take(6))
-                    }
+                    val digits = valueRaw.filter { it in '0'..'9' }
+                    if (expiry == null) expiry = expiryFromAi17Digits(digits)
                 }
                 "10" -> {
                     if (lot == null) lot = extractLotValue(valueRaw)
@@ -117,6 +115,12 @@ object Gs1Parser {
                 i++
                 continue
             }
+            // 4자리 AI 8014 (사내 코드) — GS/FNC1(줄바꿈)까지 가변 길이라 건너뛴다.
+            if (compact.startsWith("8014", i)) {
+                val skipEnd = compact.indexOf('\n', i + 4)
+                i = if (skipEnd < 0) compact.length else skipEnd
+                continue
+            }
             val ai = compact.substring(i, i + 2)
             when (ai) {
                 "01" -> {
@@ -125,6 +129,13 @@ object Gs1Parser {
                     if (digits.any { it !in '0'..'9' }) return Triple(gtin, expiry, lot)
                     if (gtin == null) gtin = GtinParser.normalize(digits)
                     i += 16
+                }
+                "11" -> {
+                    // (11) 제조일 YYMMDD — 6자리 고정, 해석하지 않고 건너뛴다.
+                    if (i + 8 > compact.length) return Triple(gtin, expiry, lot)
+                    val digits = compact.substring(i + 2, i + 8)
+                    if (digits.any { it !in '0'..'9' }) return Triple(gtin, expiry, lot)
+                    i += 8
                 }
                 "17" -> {
                     if (i + 8 > compact.length) return Triple(gtin, expiry, lot)
@@ -190,7 +201,28 @@ object Gs1Parser {
             dd in 1..maxDay -> dd
             else -> return null
         }
-        return String.format("%04d-%02d-%02d", year, mm, day)
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", year, mm, day)
+    }
+
+    /**
+     * GS1 `(17)` 라벨 뒤 숫자를 해석한다. 바코드 원문은 YYMMDD(6자리)이고,
+     * 인쇄된 HRI(`EXP (17): 2030-04-30`)처럼 yyyyMMdd(8자리)가 오기도 한다.
+     */
+    private fun expiryFromAi17Digits(digits: String): String? {
+        if (digits.length >= 8 && digits.startsWith("20")) {
+            val year = digits.substring(0, 4).toIntOrNull() ?: return null
+            val month = digits.substring(4, 6).toIntOrNull() ?: return null
+            val day = digits.substring(6, 8).toIntOrNull() ?: return null
+            if (month !in 1..12) return null
+            val maxDay = YearMonth.of(year, month).lengthOfMonth()
+            val resolvedDay = when {
+                day == 0 -> maxDay
+                day in 1..maxDay -> day
+                else -> return null
+            }
+            return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, resolvedDay)
+        }
+        return expiryFromYyMmDd(digits.takeIf { it.length >= 6 }?.take(6))
     }
 
     /**
@@ -201,10 +233,10 @@ object Gs1Parser {
         if (rawText.isBlank()) return null
         val text = Normalizer.normalize(rawText, Normalizer.Form.NFKC).uppercase()
 
-        val ai17 = Regex("\\(\\s*17\\s*\\)\\s*([0-9 \\t\\r\\n-]{6,12})").find(text)
+        val ai17 = Regex("\\(\\s*17\\s*\\)\\s*[:：]?\\s*([0-9 \\t\\r\\n./-]{6,14})").find(text)
         if (ai17 != null) {
             val digits = ai17.groupValues[1].filter { it in '0'..'9' }
-            expiryFromYyMmDd(digits.takeIf { it.length >= 6 }?.take(6))?.let { return it }
+            expiryFromAi17Digits(digits)?.let { return it }
         }
 
         val ymd = Regex(
@@ -218,7 +250,7 @@ object Gs1Parser {
             if (month !in 1..12) return null
             val maxDay = YearMonth.of(year, month).lengthOfMonth()
             if (day !in 1..maxDay) return null
-            return String.format("%04d-%02d-%02d", year, month, day)
+            return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day)
         }
         return null
     }

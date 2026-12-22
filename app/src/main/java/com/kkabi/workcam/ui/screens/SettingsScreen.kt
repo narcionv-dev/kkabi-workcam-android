@@ -174,11 +174,12 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(10.dp))
-        SectionCard(title = "LOT · 제조사 구분 (콘택트렌즈)") {
-            Bullet("사진에서 온디바이스 OCR 과 오프라인 번들 바코드 스캐너(DataMatrix·EAN-13·UPC-A·Code128)로 LOT·GTIN·EXP 를 읽습니다. GS1 (01) GTIN, (17) EXP, (10) LOT 를 해석하며 바코드 LOT 가 OCR 보다 우선합니다.")
-            Bullet("제조 회사는 ① 내장 GTIN 전체 일치 ② OCR 브랜드·제품 라인(ACUVUE·OASYS·MYDAY·BIOFINITY·AIR OPTIX 등) ③ 판단 불가 시 미확인 순서로 추천하며, 박스 색상·외형·GTIN 접두사로 추측하지 않습니다.")
-            Bullet("자동 판정에는 '추천' 배지가 붙고, 폴더 저장 다이얼로그나 사진 상세에서 회사를 직접 고를 수 있습니다(직접 선택은 manual 로 기록).")
-            Bullet("같은 GTIN + 같은 LOT 를 다시 등록하면 새 기록을 만들지 않고 수량(quantity)이 +1 되며, LOT 가 다르면 항상 별도 기록입니다. 제품 코드(productCode)는 LOT 와 별개로 그대로 유지됩니다.")
+        SectionCard(title = "LOT · 제조사 · 제품라인 구분 (콘택트렌즈)") {
+            Bullet("사진에서 온디바이스 OCR 과 오프라인 번들 바코드 스캐너(DataMatrix·EAN-13·UPC-A·Code128)로 LOT·GTIN·EXP 를 읽습니다. GS1 (01) GTIN, (17) EXP, (10) LOT 를 해석하며 바코드 LOT 가 OCR 보다 우선합니다. 원본에서 못 읽으면 고대비 → 확대 크롭 순으로 오프라인 재시도합니다.")
+            Bullet("제조 회사는 ① 내장 GTIN 전체 일치(실물 사진으로 확인한 콘택트렌즈 GTIN 사전) ② OCR 브랜드·제품 라인(ACUVUE·OASYS·OASYS MAX·MOIST·VITA·TruEye·DEFINE, MYDAY·BIOFINITY·1 DAY ASPHERE/TORIC, TOTAL 30·DAILIES TOTAL 1, AIR OPTIX 등) ③ 판단 불가 시 미확인 순서로 추천하며, 박스 색상·외형·GTIN 접두사로 추측하지 않습니다.")
+            Bullet("1차 회사 아래 2차 제품라인(예: CooperVision → Biofinity / MyDay / 1 day asphere, Alcon → TOTAL 30 / DAILIES TOTAL 1, Acuvue → OASYS / MOIST / VITA / TruEye / DEFINE)을 파일링 화면의 서브칩으로 원탭 필터링하고, 그리드 타일에도 짧게 표시합니다.")
+            Bullet("자동 판정에는 '추천' 배지가 붙고, 폴더 저장 다이얼로그나 사진 상세에서 회사·제품라인을 직접 고를 수 있습니다(회사를 바꿀 때만 직접 선택으로 기록). Alcon WATER CLUB 스티커의 8자리 코드는 LOT 로 읽지 않습니다.")
+            Bullet("검색창에서 LOT·EXP(유효기한, 하이픈 무시: 2033 / 2033-01 / 203301)·제품 코드·제품라인을 회사·제품라인 필터와 함께 찾을 수 있습니다. 같은 GTIN + 같은 LOT 를 다시 등록하면 수량이 +1 되며, LOT 가 다르면 별도 기록입니다.")
         }
 
         Spacer(Modifier.height(10.dp))

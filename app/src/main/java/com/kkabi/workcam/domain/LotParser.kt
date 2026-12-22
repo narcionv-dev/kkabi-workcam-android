@@ -46,10 +46,27 @@ object LotParser {
     )
 
     private val gtin01SpanRegex = Regex(
-        "\\(\\s*01\\s*\\)\\s*[0-9|OoIl][0-9|OoIl \\t\\r\\n-]{9,24}"
+        "\\(\\s*01\\s*\\)\\s*[:：]?\\s*[0-9|OoIl][0-9|OoIl \\t\\r\\n-]{9,24}"
+    )
+
+    /** GS1 날짜 AI `(11)` MFD · `(17)` EXP — 6자리 날짜는 LOT 가 아니므로 가려 낸다. */
+    private val aiDateSpanRegex = Regex(
+        "\\(\\s*(?:11|17)\\s*\\)\\s*[:：]?\\s*[0-9]{6}(?![0-9])"
+    )
+
+    /** GS1 `(8014)` 사내 코드(예: `733905C1DZ` · `733905Z1G6`) — LOT 가 아니므로 가려 낸다. */
+    private val ai8014SpanRegex = Regex(
+        "\\(\\s*8014\\s*\\)\\s*[:：]?\\s*[A-Z0-9|]{1,40}"
     )
 
     private val tokenRegex = Regex("[A-Z0-9|]+")
+
+    /**
+     * Alcon `WATER CLUB By Alcon` 홀로그램 스티커 문맥과 그 안의 8자리 영숫자 코드(예: `A3Y2B5X5`).
+     * 스티커 코드는 멤버십 코드이지 LOT 가 아니므로, 문맥이 보이면 LOT 후보에서 가려 낸다.
+     */
+    private val waterClubContextRegex = Regex("WATER\\s*CLUB|BY\\s*ALCON", RegexOption.IGNORE_CASE)
+    private val waterClubStickerCodeRegex = Regex("(?<![A-Z0-9])A[0-9A-Z]{7}(?![A-Z0-9])")
 
     /**
      * OCR 원문 정규화: 유니코드 호환 정규화(전각 숫자·영문 → 반각), 대문자 통일,
@@ -97,7 +114,15 @@ object LotParser {
      */
     fun extractCandidates(rawText: String, limit: Int = MAX_CANDIDATES): List<String> {
         if (rawText.isBlank() || limit <= 0) return emptyList()
-        val text = normalizeText(rawText)
+        var text = normalizeText(rawText)
+        // Alcon WATER CLUB 스티커(홀로그램)의 8자리 코드는 LOT 가 아니므로 먼저 가린다.
+        if (waterClubContextRegex.containsMatchIn(text)) {
+            val stickerMasked = StringBuilder(text)
+            waterClubStickerCodeRegex.findAll(text).forEach { match ->
+                for (i in match.range.first..match.range.last) stickerMasked.setCharAt(i, ' ')
+            }
+            text = stickerMasked.toString()
+        }
         val masked = StringBuilder(text)
 
         val found = ArrayList<String>()
@@ -120,8 +145,17 @@ object LotParser {
             }
         }
 
-        // 2) (01) GTIN 값은 LOT 후보에서 제외한다 (GTIN 은 [GtinParser] 가 따로 읽는다).
+        // 2) (01) GTIN · (11)/(17) 날짜 · (8014) 사내 코드 값은 LOT 후보에서 제외한다
+        //    (GTIN·EXP 는 [GtinParser]/[Gs1Parser] 가 따로 읽는다).
         gtin01SpanRegex.findAll(text).forEach { match ->
+            val end = minOf(match.range.last + 1, masked.length)
+            for (i in match.range.first until end) masked.setCharAt(i, ' ')
+        }
+        aiDateSpanRegex.findAll(text).forEach { match ->
+            val end = minOf(match.range.last + 1, masked.length)
+            for (i in match.range.first until end) masked.setCharAt(i, ' ')
+        }
+        ai8014SpanRegex.findAll(text).forEach { match ->
             val end = minOf(match.range.last + 1, masked.length)
             for (i in match.range.first until end) masked.setCharAt(i, ' ')
         }

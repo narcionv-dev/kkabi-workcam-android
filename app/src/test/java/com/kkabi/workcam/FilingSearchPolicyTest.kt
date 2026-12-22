@@ -23,6 +23,8 @@ class FilingSearchPolicyTest {
         id: Long,
         lot: String? = null,
         productCode: String? = null,
+        expiry: String? = null,
+        productName: String? = null,
         company: ContactLensCompany = ContactLensCompany.UNKNOWN,
         folderId: Long? = null,
         capturedAt: Long = id
@@ -36,6 +38,8 @@ class FilingSearchPolicyTest {
         folderId = folderId,
         productCode = productCode,
         lot = lot,
+        productExpiry = expiry,
+        productName = productName,
         company = company.storageValue
     )
 
@@ -151,5 +155,131 @@ class FilingSearchPolicyTest {
         val result = FilingSearchPolicy.visiblePhotos(filed, temp, selectedFolderId = 10L, state = state)
 
         assertEquals(listOf(3L, 2L), result.map { it.id })
+    }
+
+    @Test
+    fun matches_expirySupportsHyphenInsensitivePartialQueries() {
+        val jan = photo(1, expiry = "2033-01-31", folderId = 10L)
+        val sep = photo(2, expiry = "2032-09-30", folderId = 10L)
+
+        // 연도 · 연-월 · 하이픈 없는 숫자 · 전체 날짜
+        assertTrue(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "2033")))
+        assertTrue(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "2033-01")))
+        assertTrue(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "203301")))
+        assertTrue(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "2033-01-31")))
+        assertTrue(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "20330131")))
+        assertTrue(FilingSearchPolicy.matches(sep, FilingSearchPolicy.State(query = "2032-09-30")))
+        assertTrue(FilingSearchPolicy.matches(sep, FilingSearchPolicy.State(query = "20320930")))
+        assertTrue(FilingSearchPolicy.matches(sep, FilingSearchPolicy.State(query = "2032-09")))
+
+        assertFalse(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "2032")))
+        assertFalse(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "2033-02")))
+        assertFalse(FilingSearchPolicy.matches(jan, FilingSearchPolicy.State(query = "203302")))
+        assertFalse(FilingSearchPolicy.matches(sep, FilingSearchPolicy.State(query = "203301")))
+    }
+
+    @Test
+    fun expirySearch_isSafeWhenMissingOrNonDateQuery() {
+        val noExpiry = photo(1, expiry = null, folderId = 10L)
+        assertFalse(FilingSearchPolicy.matches(noExpiry, FilingSearchPolicy.State(query = "2033")))
+        assertFalse(FilingSearchPolicy.expiryMatches(null, "2033"))
+        assertFalse(FilingSearchPolicy.expiryMatches("   ", "2033"))
+        assertFalse(FilingSearchPolicy.expiryMatches("2033-01-31", ""))
+        assertFalse(FilingSearchPolicy.expiryMatches("2033-01-31", "   "))
+        assertFalse(FilingSearchPolicy.expiryMatches("2033-01-31", "ABC"))
+        assertFalse(FilingSearchPolicy.expiryMatches("2033-01-31", "--"))
+        // 연도가 아닌 숫자 검색어는 EXP 로는 매칭되지 않는다(다른 필드에서 처리)
+        assertFalse(FilingSearchPolicy.expiryMatches("2033-01-31", "2550550"))
+    }
+
+    @Test
+    fun matches_companyAndProductLineAndExpiryCombined() {
+        val biofinityToric = photo(
+            1, expiry = "2033-01-31", productName = "Biofinity toric",
+            company = ContactLensCompany.COOPER_VISION, folderId = 10L
+        )
+        val biofinitySphere = photo(
+            2, expiry = "2032-09-30", productName = "Biofinity sphere",
+            company = ContactLensCompany.COOPER_VISION, folderId = 10L
+        )
+        val myDay = photo(
+            3, expiry = "2033-01-31", productName = "MyDay",
+            company = ContactLensCompany.COOPER_VISION, folderId = 10L
+        )
+        val alcon = photo(
+            4, expiry = "2033-01-31", productName = "TOTAL 30",
+            company = ContactLensCompany.ALCON, folderId = 20L
+        )
+        val acuvue = photo(
+            5, expiry = "2033-01-31", productName = "OASYS MAX",
+            company = ContactLensCompany.ACUVUE, folderId = 20L
+        )
+        val all = listOf(biofinityToric, biofinitySphere, myDay, alcon, acuvue)
+
+        // 회사 + 제품라인 서브칩: Biofinity 그룹은 toric·sphere 를 함께 묶는다
+        val cooperBiofinity = FilingSearchPolicy.State(
+            companyFilter = ContactLensCompany.COOPER_VISION.storageValue,
+            productLineFilter = "Biofinity"
+        )
+        assertEquals(listOf(1L, 2L), all.filter { FilingSearchPolicy.matches(it, cooperBiofinity) }.map { it.id })
+
+        // 회사 + 제품라인 + EXP 동시 조합
+        val combined = cooperBiofinity.copy(query = "2032")
+        assertEquals(listOf(2L), all.filter { FilingSearchPolicy.matches(it, combined) }.map { it.id })
+        val combinedFull = cooperBiofinity.copy(query = "2033-01")
+        assertEquals(listOf(1L), all.filter { FilingSearchPolicy.matches(it, combinedFull) }.map { it.id })
+
+        // Acuvue 제품라인 서브칩
+        val acuvueOasysMax = FilingSearchPolicy.State(
+            companyFilter = ContactLensCompany.ACUVUE.storageValue,
+            productLineFilter = "OASYS MAX",
+            query = "203301"
+        )
+        assertEquals(listOf(5L), all.filter { FilingSearchPolicy.matches(it, acuvueOasysMax) }.map { it.id })
+    }
+
+    @Test
+    fun visiblePhotos_companyProductLineExpiry_includesTempPhotos() {
+        val filed = listOf(
+            photo(1, expiry = "2033-01-31", productName = "Biofinity toric", company = ContactLensCompany.COOPER_VISION, folderId = 10L),
+            photo(2, expiry = "2032-09-30", productName = "Biofinity sphere", company = ContactLensCompany.COOPER_VISION, folderId = 10L),
+            photo(3, expiry = "2033-01-31", productName = "MyDay", company = ContactLensCompany.COOPER_VISION, folderId = 20L)
+        )
+        val temp = listOf(
+            photo(4, expiry = "2033-01-31", productName = "Biofinity toric", company = ContactLensCompany.COOPER_VISION, folderId = null)
+        )
+        val state = FilingSearchPolicy.State(
+            query = "2033",
+            companyFilter = ContactLensCompany.COOPER_VISION.storageValue,
+            productLineFilter = "Biofinity"
+        )
+        val result = FilingSearchPolicy.visiblePhotos(filed, temp, selectedFolderId = 10L, state = state)
+        assertEquals(listOf(4L, 1L), result.map { it.id })
+    }
+
+    @Test
+    fun matches_productLineNameSearchQuery() {
+        val oasysMax = photo(1, productName = "OASYS MAX", company = ContactLensCompany.ACUVUE, folderId = 10L)
+        val bioToric = photo(2, productName = "Biofinity toric", company = ContactLensCompany.COOPER_VISION, folderId = 10L)
+        assertTrue(FilingSearchPolicy.matches(oasysMax, FilingSearchPolicy.State(query = "oasys")))
+        assertTrue(FilingSearchPolicy.matches(oasysMax, FilingSearchPolicy.State(query = "oasys max")))
+        assertFalse(FilingSearchPolicy.matches(oasysMax, FilingSearchPolicy.State(query = "moist")))
+        assertTrue(FilingSearchPolicy.matches(bioToric, FilingSearchPolicy.State(query = "biofinity")))
+        assertTrue(FilingSearchPolicy.matches(bioToric, FilingSearchPolicy.State(query = "toric")))
+    }
+
+    @Test
+    fun searchSameLot_resetsProductLineFilterToo() {
+        val before = FilingSearchPolicy.State(
+            query = "OASYS",
+            companyFilter = ContactLensCompany.ACUVUE.storageValue,
+            productLineFilter = "OASYS MAX"
+        )
+        val next = FilingSearchPolicy.searchSameLot("499938200010220175", before)!!
+        assertEquals("499938200010220175", next.query)
+        assertNull(next.companyFilter)
+        assertNull(next.productLineFilter)
+        assertNull(next.productLine)
+        assertFalse(next.hasProductLineFilter)
     }
 }

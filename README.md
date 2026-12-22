@@ -3,7 +3,7 @@
 업무 촬영으로 기본 갤러리가 지저분해지는 것을 막는 **앱 내부 임시 보관함 중심 카메라** Android 앱 (Kotlin + Jetpack Compose + Material 3).
 
 - **안건 (노션)**: [업무용 사진촬영어플](https://app.notion.com/p/43b000b883c88030a481efe740cafed9)
-- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색 + **콘택트렌즈 LOT·GTIN·EXP·제조 회사 구분·회사/LOT 동시 검색·같은 GTIN+LOT 수량 합산·LOT 복사·같은 LOT 검색·내보내기 LOT 파일명**
+- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색 + **콘택트렌즈 LOT·GTIN·EXP·제조 회사 → 제품라인 2단 분류·회사/제품라인/LOT/EXP 동시 검색·같은 GTIN+LOT 수량 합산·LOT 복사·같은 LOT 검색·내보내기 LOT 파일명·오프라인 다중 패스 스캔**
 - **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1(v4) · WorkManager 2.9.1 · ML Kit `text-recognition-korean` 16.0.1(온디바이스 한글+라틴 OCR) · ML Kit `barcode-scanning` 17.3.0(오프라인 번들 바코드 모델)
 
 ## 역할 분담
@@ -18,6 +18,16 @@
 
 ## 변경 이력
 
+- **0.3.0** (`versionCode 8`) — **실물 콘택트렌즈 견본 사진 기반 GTIN 사전 확장 · 2단 분류(회사 → 제품라인) · EXP 검색 · 오프라인 다중 패스 스캔**:
+  - **실물 사진 검증 GTIN 사전 확장(`GtinCatalog`)**: 2026-12-22 실물 견본 사진에서 체크디짓까지 확인한 **Biofinity 7종**(`00195071443709`·`00195071436930`·`00195071436466`·`00195071457256`·`00195071469532`·`00195071462977` = Biofinity toric, `00195071352964` = Biofinity sphere)과 **Acuvue 5종**(`00733905562730`·`00733905562723` = OASYS, `00733905819810`·`00888290550951`·`00888290550937` = Acuvue)을 추가했다. `0088829…` 처럼 `(8014)733905…` 가 찍혀도 접두사가 `0073390` 이 아닌 Acuvue 제품이 있다는 실물 증거를 반영하되 **GTIN 접두사 추정 금지** 원칙은 그대로다(전체 14자리 정확 일치만 사용).
+  - **OCR 브랜드/제품라인 정규화(`CompanyClassifier`·`ProductLineNormalizer`)**: `Biofinity toric`/`Biofinity sphere`, `MyDay`, `1 day asphere`/`1 day toric`, `TOTAL 30`, `DAILIES TOTAL 1`, `AIR OPTIX`, `PRECISION 7`/`1`, Acuvue `OASYS MAX`·`OASYS`·`MOIST`·`VITA`·`TruEye`·`DEFINE`, Alcon `WATER CLUB`(회사만 Alcon, 제품라인 없음) 키워드를 추가하고 `Biofinity® (6) toric` 같은 포장 수량 표기도 매칭한다.
+  - **2단 분류(1차 회사 → 2차 제품라인)**: Room v4 스키마 변경 없이 기존 `photos.productName` 을 `ProductLineNormalizer` 로 정규화해 재활용한다. `FilingScreen` 에서 회사 칩을 고르면 바로 아래 **제품라인 서브칩**(전체 + 저장된 제품라인별 개수, 예: Biofinity toric/sphere → `Biofinity`)이 펼쳐져 원탭 필터링되고 검색어(LOT·EXP·제품코드·제품라인)와 동시 조합된다. 그리드 타일에 제품라인 배지를 추가하고, `LotEditDialog` 에서 회사에 맞는 제품라인을 칩으로 고르거나 직접 입력할 수 있다(회사를 바꿀 때만 `직접 선택`으로 기록).
+  - **EXP(유효기한) 검색(`FilingSearchPolicy`)**: 검색창이 `productExpiry` 도 대상으로 삼아 하이픈·점·슬래시를 무시한 부분 일치를 지원한다(`2033`, `2033-01`, `203301`, `2032-09-30`, `20320930`). 회사 필터 + 제품라인 서브칩 + 검색어 동시 조합 가능, 유효기한이 없는 사진은 안전하게 불일치 처리한다. `Gs1Parser.extractExpiryFromText` 는 `EXP (17): 2030-04-30` 처럼 콜론·`yyyy-MM-dd` 인쇄도 해석하고 `Locale.ROOT` 로 숫자 형식을 고정한다.
+  - **오프라인 다중 패스 스캔(`MlKitBarcodeReader`·`BarcodeSelectionPolicy`)**: 1패스(원본)에서 GTIN·LOT 신호를 못 읽었을 때만 2패스(고대비/그레이스케일) → 3패스(중앙·상하·좌우 분할 2배 확대 크롭)를 순서대로 재시도한다. 모든 패스의 바코드 후보를 모아 대표 1건(LOT → GTIN 우선)을 고르고 후보 목록을 남기며, `Bitmap`/`BarcodeScanner` 는 취소·예외와 무관하게 `NonCancellable` 대기 뒤 `recycle()`/`close()` 한다.
+  - **한 컷에 여러 박스(2~5박스) 감지 안내**: `RecognizedLabel` 이 감지된 모든 `candidateGtins`·`candidateLots` 를 남기고 대표 1건을 저장한다. 한 컷에서 서로 다른 GTIN·LOT 후보가 2건 이상이면 `한 컷에서 GTIN·LOT 후보 N건을 감지했습니다 · 대표 1건만 기록` 스낵바로 알린다(사진 1장 유지 + 다중 후보 안내).
+  - **알콘 `WATER CLUB` 스티커 코드 보호(`LotParser`)**: 8자리 홀로그램 스티커 코드(`A3Y2B5X5`·`A1I9H9R8`·`A2O7O4S4`·`A2V2E8Z6`)는 `WATER CLUB`/`By Alcon` 문맥에서 가려 LOT 후보에서 제외한다. `(01)` GTIN(콜론 포함)·`(11)`/`(17)` 날짜·`(8014)` 사내 코드도 LOT 후보에서 제외해 Acuvue 실물 LOT(`B01BCF4J6R`, `S878130102000002S9`, `334983510100000999`, `V00ZWSB0F1`, `V00ZWSC02G`, `V00ZWSC030`)만 정확히 읽는다.
+  - **v0.2.0 비차단 참고 정리**: `Gs1Parser` `Locale.ROOT`, `LotEditDialog` 회사 미변경 시 `companyReason` 유지·체크디짓 오류 GTIN 오류 표시/저장 차단·잘못된 GTIN 으로 기존 값 삭제 금지.
+  - **검증**: 단위 테스트 23파일 194개(`ProductLineNormalizerTest`·`BarcodeSelectionPolicyTest` 신규, `CompanyClassifierTest`·`GtinParserTest`·`LotParserTest`·`LabelRecognizerTest`·`FilingSearchPolicyTest`·`PlaceQuantityTest` 확장) 통과, `lintDebug` 0 errors, `assembleDebug` 성공·`INTERNET` 없음·`zipalign -c -P 16` 통과. `versionCode=8`, `versionName=0.3.0`. Room 스키마(v4)·`productCode` 변경 없음, `CAMERA` 외 새 위험 권한 0건.
 - **0.2.1** (`versionCode 7`) — **LOT 복사 · 같은 LOT 검색 · 내보내기 파일명에 LOT**:
   - **LOT 복사**: 사진 상세 `LOT 기록` 카드의 LOT 값 아래에 **`LOT 복사`** 버튼을 추가했다. 탭하면 클립보드에 LOT 문자열을 복사하고 `LOT 복사됨: <lot>` 스낵바로 알린다. LOT 가 없으면 두 버튼을 숨긴다.
   - **같은 LOT 검색**: 같은 카드의 **`같은 LOT 검색`** 버튼을 탭하면 파일링(폴더) 화면으로 이동하면서 검색어에 해당 LOT 이 자동 입력되고 회사 필터는 `전체`로 초기화된다. 검색어·회사 필터가 걸린 동안에는 파일링 폴더뿐 아니라 **임시 보관(미분류·7일 보관) 사진까지** 함께 뒤져 다른 회사·미확인 분류나 임시 보관함에 있는 동일 LOT 도 빠짐없이 보여 준다(임시 보관 사진은 `임시보관` 배지). 필터가 없으면 기존처럼 선택한 폴더의 파일링 사진만 보인다. 검색 상태는 `WorkCamViewModel.filingSearch` 로 두어 상세를 오가도 유지되고, 규칙은 순수 Kotlin `FilingSearchPolicy` 로 분리했다.
@@ -151,13 +161,15 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ LotParser.kt                       # LOT OCR 후보 추출·정리·OCR 오인식 보정·검색 일치
 │  ├─ GtinParser.kt / Gs1Parser.kt       # GTIN-14 체크디짓·EAN-13/UPC-A 정규화, GS1 (01)/(17)/(10) 해석
 │  ├─ CompanyClassifier.kt               # GTIN 전체 일치 → OCR 브랜드 → 미확인 회사 판정·GTIN 사전
-│  ├─ LabelRecognizer.kt                 # OCR+바코드 통합(바코드 LOT 우선)·제품 코드/LOT 분리
+│  ├─ ProductLineNormalizer.kt           # 제품라인(2차 분류) 정규화·필터 그룹(Biofinity 등)·회사별 제품라인 옵션
+│  ├─ BarcodeSelectionPolicy.kt          # 다중 패스 바코드 후보 중복 제거·유용 신호 판단·대표(LOT→GTIN) 선택
+│  ├─ LabelRecognizer.kt                 # OCR+바코드 통합(바코드 LOT 우선)·다중 후보(candidateGtins/Lots)·제품 코드/LOT 분리
 │  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙 + 파일링(만기 없음) 제외 가드
 │  ├─ FilingPolicy.kt                    # 파일링 폴더 이름 검증·기본 폴더 보호·삭제 확인 문구·자동 분류 문구
 │  ├─ FolderAutoClassifier.kt            # 순수 Kotlin 폴더 자동 분류(키워드 파싱/검증·매칭·점수 1순위)
 │  ├─ FolderPresets.kt                   # 안경원 실무 예시 프리셋 폴더(안경테·렌즈·봉투·영수증·거래명세서)
 │  ├─ SelectionPolicy.kt                 # 다중 선택 유지(보이는 교집합)·전체 선택/해제
-│  ├─ FilingSearchPolicy.kt              # 파일링 검색 상태·같은 LOT 검색(회사 필터 전체 초기화)·파일링+임시보관 통합 검색
+│  ├─ FilingSearchPolicy.kt              # 파일링 검색 상태(LOT·EXP·제품코드·제품라인 + 회사/제품라인 필터)·같은 LOT 검색·서브칩 개수·파일링+임시보관 통합 검색
 │  ├─ ProductCodeParser.kt               # 제품 코드 후보 추출·입력 정리·검색 일치
 │  ├─ DeleteAllPolicy.kt                 # 임시보관 전체 삭제 규칙(파일링 제외·확인 문구·건수)
 │  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
@@ -171,8 +183,8 @@ app/src/main/java/com/kkabi/workcam/
 ├─ ocr/
 │  ├─ ProductCodeOcr.kt                  # OCR 계약(원문 텍스트+제품 코드 후보)
 │  ├─ MlKitProductCodeOcr.kt             # ML Kit text-recognition-korean 온디바이스(한글+라틴 내장 모델)
-│  ├─ BarcodeReader.kt                   # 바코드 계약(원문+포맷)
-│  └─ MlKitBarcodeReader.kt              # ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128)
+│  ├─ BarcodeReader.kt                   # 바코드 계약(대표 원문+후보 목록+포맷)
+│  └─ MlKitBarcodeReader.kt              # ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128) + 다중 패스(고대비·확대 크롭)
 ├─ storage/
 │  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
@@ -203,7 +215,7 @@ app/src/main/java/com/kkabi/workcam/
 ./gradlew assembleRelease        # release APK (keystore.properties 있으면 고정 서명, 없으면 debug 서명 폴백)
 ```
 
-단위 테스트(`app/src/test/...`, 20파일 138개):
+단위 테스트(`app/src/test/...`, 23파일 194개):
 
 - `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점 + **파일링(`folderId!=null`)·만기 없음(`expiresAt=null`) 사진은 만료·삭제 대상이 아님** 검증
 - `FilingPolicyTest` — 폴더 이름 정리·검증(빈 값·길이·중복), 기본 폴더 삭제 금지, 폴더 삭제 확인 문구·건수·안내 메시지
@@ -211,10 +223,13 @@ app/src/main/java/com/kkabi/workcam/
 - `FolderAutoClassifierTest` — 키워드 파싱·정규화·검증(쉼표/세미콜론/줄바꿈·중복 제거·길이 제한), 한글 조사/공백 무시, 영문 대소문자·구두점 변형 무시(`RAY-BAN`=`RAYBAN`=`ray ban`, `B&L`=`BL`), 영문 단어/접두사(4자+)/부분(5자+) 일치와 짧은 약어 오매칭 방지(`RB` 는 `RB5154` 만, `BURBERRY`·`PRODUCT`·`ACETATE`·`ADDRESS` 제외), 점수/매칭 수 동점 처리, 여러 장 텍스트 합산, 영문 중심 안경원 예시 프리셋 3종 분류
 - `PhotoRepositoryFolderKeywordsTest` — 폴더 추가·수정 시 키워드 정리·검증·저장, null 인자는 기존 키워드 유지, 저장된 키워드가 자동 분류 추천에 쓰이는지 검증
 - `SelectionPolicyTest` — 필터·검색 변경 시 보이지 않는 선택 ID 제거, 전체 선택/해제, 보이는 선택만 일괄 작업 대상
-- `LotParserTest` — 숫자 LOT(14~20자리·순수 숫자 포함), 영문+숫자 LOT(`L007MGZ2HM`), `(10)`·`LOT`·`LOT(10)`·`로트` 표기, 줄바꿈·공백 제거, OCR 오인식 보정, 최대 32자, 부분 일치 검색(`LOT=2550550`), GTIN `(01)` 값 제외
-- `GtinParserTest` — 실제 GTIN 3건, EAN-13/UPC-A 정규화, 체크디짓 거부, `(01)` 추출, GS1 HRI·DataMatrix 원문·FNC1, `(17)` YYMMDD → `yyyy-MM-dd`(2033-01-31)·일 00·유효기한 OCR 표기
-- `CompanyClassifierTest` — GTIN 전체 정확 일치 → OCR 브랜드 → 미확인 우선순위, 접두사 오분류 금지(`0019009`·`00190090000000`), 지원 5개 회사 브랜드 키워드, 단어 경계(`VITAMIN` 오매칭 금지), 수동 선택/manual 사유
-- `LabelRecognizerTest` — 실제 테스트 데이터 3건(CooperVision MyDay / Acuvue / 미확인), 바코드 LOT 의 OCR LOT 우선(`25505501700012092B` vs `255055017000120929`), EAN-13 바코드 GTIN, 제품 코드/LOT 분리
+- `LotParserTest` — 숫자 LOT(14~20자리·순수 숫자 포함), 영문+숫자 LOT(`L007MGZ2HM`), `(10)`·`LOT`·`LOT(10)`·`로트` 표기, 줄바꿈·공백 제거, OCR 오인식 보정, 최대 32자, 부분 일치 검색(`LOT=2550550`), GTIN `(01)` 값 제외, 실물 Acuvue LOT(`B01BCF4J6R`·`S878130102000002S9`·`334983510100000999`·`V00ZWSB0F1`·`V00ZWSC02G`·`V00ZWSC030`)와 `(8014)`/날짜 제외, Alcon `WATER CLUB` 8자리 코드 LOT 거부
+- `GtinParserTest` — 실제 GTIN 3건 + 실물 사진 GTIN 12종·EAN-13/UPC-A 정규화, 체크디짓 거부, 콜론이 찍힌 `(01):` 추출, 다중 박스 GTIN, GS1 HRI·DataMatrix 원문·FNC1, `(17)` YYMMDD·`EXP (17): 2030-04-30` → `yyyy-MM-dd`·일 00·유효기한 OCR 표기·`Locale.ROOT` 고정
+- `FilingSearchPolicyTest` — 같은 LOT 검색·검색어/회사 필터 통합 검색 + EXP 하이픈 무시 부분 일치(`2033`·`2033-01`·`203301`·`2032-09-30`·`20320930`)·null 안전, 회사 + 제품라인 서브칩 + EXP 동시 조합, 제품라인 이름 검색
+- `CompanyClassifierTest` — GTIN 전체 정확 일치 → OCR 브랜드 → 미확인 우선순위, 접두사 오분류 금지(`0019009`·`00190090000000`·`0088829`·`0073390`), 실물 사진의 CooperVision Biofinity 7종·Acuvue 5종 GTIN, Acuvue(`OASYS MAX`·`OASYS`·`MOIST`·`VITA`·`TruEye`·`DEFINE`)·CooperVision(`Biofinity toric/sphere`·`MyDay`·`1 day asphere/toric`)·Alcon(`TOTAL 30`·`DAILIES TOTAL 1`·`WATER CLUB`) 제품라인 키워드, 단어 경계(`VITAMIN` 오매칭 금지), 수동 선택/manual 사유
+- `ProductLineNormalizerTest` — Biofinity toric/sphere → `Biofinity` 그룹, 제품라인 정규화, Acuvue 대표 라인 6종과 `Acuvue(J&J)` 서브칩 그룹화(`FilingSearchPolicy.productLineCounts`), Biofinity 변형 합산, 검색어 일치
+- `BarcodeSelectionPolicyTest` — 다중 패스·다중 박스 바코드 후보 중복 제거, GS1/EAN-13/UPC-A 해석, `WATER CLUB` 스티커 코드 무시, 대표 선택(LOT→GTIN→첫 값)
+- `LabelRecognizerTest` — 실제 테스트 데이터 3건(CooperVision MyDay / Acuvue / 미확인) + 실물 Biofinity 두 박스·Acuvue OASYS 두 박스·Acuvue 4박스 스택·Alcon TOTAL 30/DAILIES TOTAL 1 + WATER CLUB 스티커, 바코드 LOT 의 OCR LOT 우선(`25505501700012092B` vs `255055017000120929`), EAN-13 바코드 GTIN, 다중 후보(`candidateGtins`·`candidateLots`), 제품 코드/LOT 분리
 - `PlaceQuantityTest` — 같은 GTIN+LOT 수량 +1(새 행 없음·중복 파일 정리), 재인식 시 중복 증가 없음, 다른 LOT·다른 GTIN·GTIN 없음은 별도 기록, 파일링 중복 합치기, 수동 회사 선택·수동 LOT 수정
 - `WorkCamDatabaseMigrationTest` — 실제 SQLite(테스트 전용 sqlite-jdbc)로 `MIGRATION_2_3`·`MIGRATION_3_4`(LOT 컬럼 8개·quantity 기본 1·기존 사진/폴더/productCode 보존)과 v1→v2→v3→v4 연쇄 마이그레이션, 프리셋 비충돌 시드·시드 멱등성 검증
 - `DeleteAllPolicyTest` — 임시보관 전체 삭제 대상이 `PENDING`/`TEMP`/`EXPIRED` 이며 **파일링(`FILED`·`folderId!=null`)은 제외**, 0장 비활성, 건수 명시 확인 문구
@@ -239,7 +254,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=6`, `versionName=0.2.0`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=8`, `versionName=0.3.0`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -250,7 +265,7 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 0.2.0 변경(LOT·GTIN·EXP·회사 구분·오프라인 바코드·회사/LOT 검색·수량 관리·Room v3→v4 마이그레이션)이며, 실기기에서의 바코드 인식률(DataMatrix·EAN-13·UPC-A·Code128·GS1 AI)·LOT OCR 정확도·제조 회사 추천 정확도·Room v1~v3→v4 덮어쓰기 업데이트·화면 배치는 `[까비]` 검수·병합 후 APK 로 확인이 필요하다.
+- 이번 PR 은 0.3.0 변경(실물 사진 GTIN 사전 확장·2단 분류·EXP 검색·오프라인 다중 패스 스캔·다중 박스 후보 안내·WATER CLUB 코드 보호)이며, 실기기에서의 다중 패스 인식률·측면/홀로그램 사진 인식·2단 서브칩 화면 배치는 `[까비]` 검수·병합 후 APK 로 확인이 필요하다.
 - 회사 판정은 GTIN 전체 일치와 OCR 브랜드 근거만 쓰며 자동 판정에는 `추천` 배지를 붙인다. 실제 박스 사진에서 GTIN 사전에 없는 제품은 OCR 브랜드가 없으면 `미확인` 으로 남으므로, 저장 다이얼로그나 사진 상세에서 회사를 직접 고칠 수 있다. GTIN 사전(`GtinCatalog`)은 전체 14자리가 확인된 GTIN 만 추가한다.
 - 온디바이스 OCR 은 ML Kit 한국어 모델(한글+라틴·숫자 내장)을 쓰고, 바코드는 오프라인 번들 `barcode-scanning` 모델을 쓴다. 사진 각도·조명·인쇄 품질에 따라 인식률이 달라질 수 있어 LOT·GTIN·제품 코드 제안은 참고용이며 저장 전 확인하는 것이 좋다. OCR·바코드 처리 중에는 최근 최대 6장만 읽어 지연을 묶어 둔다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.

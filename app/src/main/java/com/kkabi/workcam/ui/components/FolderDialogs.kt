@@ -156,6 +156,15 @@ fun FolderPickerDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                currentLotState.productName?.takeIf { it.isNotBlank() }?.let { name ->
+                                    Text(
+                                        text = "제품라인 $name",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
