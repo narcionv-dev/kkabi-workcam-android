@@ -84,6 +84,32 @@ class WorkCamDatabaseMigrationTest {
         ).close()
     }
 
+    private fun Connection.createV3Schema() {
+        stmt(
+            "CREATE TABLE IF NOT EXISTS `folders` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, " +
+                "`isDefault` INTEGER NOT NULL, " +
+                "`keywords` TEXT NOT NULL)"
+        ).close()
+        stmt(
+            "CREATE TABLE IF NOT EXISTS `photos` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`fileName` TEXT NOT NULL, " +
+                "`thumbName` TEXT NOT NULL, " +
+                "`capturedAt` INTEGER NOT NULL, " +
+                "`expiresAt` INTEGER, " +
+                "`status` TEXT NOT NULL, " +
+                "`expiredAt` INTEGER, " +
+                "`width` INTEGER NOT NULL, " +
+                "`height` INTEGER NOT NULL, " +
+                "`sizeBytes` INTEGER NOT NULL, " +
+                "`folderId` INTEGER, " +
+                "`productCode` TEXT)"
+        ).close()
+    }
+
     private fun Connection.createV1Schema() {
         stmt(
             "CREATE TABLE IF NOT EXISTS `photos` (" +
@@ -264,6 +290,122 @@ class WorkCamDatabaseMigrationTest {
         "isDefault" to Triple("INTEGER", true, 0),
         "keywords" to Triple("TEXT", true, 0)
     )
+
+    private data class PhotoColumn(
+        val type: String,
+        val notNull: Boolean,
+        val pk: Int,
+        val defaultValue: String?
+    )
+
+    private fun Connection.photoColumns(): Map<String, PhotoColumn> =
+        createStatement().use { st ->
+            st.executeQuery("PRAGMA table_info(`photos`)").use { rs ->
+                val map = LinkedHashMap<String, PhotoColumn>()
+                while (rs.next()) {
+                    map[rs.getString("name")] = PhotoColumn(
+                        type = rs.getString("type"),
+                        notNull = rs.getInt("notnull") == 1,
+                        pk = rs.getInt("pk"),
+                        defaultValue = rs.getString("dflt_value")
+                    )
+                }
+                map
+            }
+        }
+
+    @Test
+    fun migration3To4_addsLotColumnsWithoutLosingPhotosOrProductCode() {
+        openDb("migration-3-4").use { conn ->
+            conn.createV3Schema()
+            conn.stmt(
+                "INSERT INTO folders (id, name, createdAt, isDefault, keywords) " +
+                    "VALUES (1, '기본 폴더', 10, 1, ''), (2, '선글라스', 20, 0, 'RAY-BAN, RB')"
+            ).close()
+            conn.stmt(
+                "INSERT INTO photos (id, fileName, thumbName, capturedAt, expiresAt, status, expiredAt, width, height, sizeBytes, folderId, productCode) " +
+                    "VALUES (1, 'IMG_1.jpg', 'IMG_1.thumb.jpg', 100, 500, 'TEMP', NULL, 1600, 1200, 1000, NULL, NULL)"
+            ).close()
+            conn.stmt(
+                "INSERT INTO photos (id, fileName, thumbName, capturedAt, expiresAt, status, expiredAt, width, height, sizeBytes, folderId, productCode) " +
+                    "VALUES (2, 'IMG_2.jpg', 'IMG_2.thumb.jpg', 200, NULL, 'FILED', NULL, 1600, 1200, 2000, 2, 'RB5154')"
+            ).close()
+
+            conn.applyMigration(WorkCamDatabase.MIGRATION_3_4)
+
+            // 1) LOT 기록용 컬럼 8개가 Room 엔티티와 같은 타입·제약으로 추가됐다.
+            val columns = conn.photoColumns()
+            assertEquals(
+                listOf(
+                    "id", "fileName", "thumbName", "capturedAt", "expiresAt", "status",
+                    "expiredAt", "width", "height", "sizeBytes", "folderId", "productCode",
+                    "lot", "productExpiry", "gtin", "company", "quantity", "lotSource",
+                    "companyReason", "productName"
+                ),
+                columns.keys.toList()
+            )
+            listOf("lot", "productExpiry", "gtin", "company", "lotSource", "companyReason", "productName")
+                .forEach { name ->
+                    assertEquals(name, PhotoColumn("TEXT", false, 0, null), columns[name])
+                }
+            assertEquals(PhotoColumn("INTEGER", true, 0, "1"), columns["quantity"])
+            assertEquals(PhotoColumn("INTEGER", true, 1, null), columns["id"])
+
+            // 2) 기존 사진·폴더·productCode 가 그대로 보존된다.
+            assertEquals(
+                listOf("1|null|TEMP|500|null|null|1", "2|2|FILED||RB5154|null|1"),
+                conn.queryStrings(
+                    "SELECT id || '|' || IFNULL(folderId, 'null') || '|' || status || '|' || " +
+                        "IFNULL(expiresAt, '') || '|' || IFNULL(productCode, 'null') || '|' || " +
+                        "IFNULL(lot, 'null') || '|' || quantity FROM photos ORDER BY id"
+                )
+            )
+            assertEquals(2, conn.queryStrings("SELECT id FROM photos").size)
+            assertEquals(
+                listOf("기본 폴더", "선글라스"),
+                conn.queryStrings("SELECT name FROM folders ORDER BY id")
+            )
+            assertEquals(listOf("RAY-BAN, RB"), conn.queryStrings("SELECT keywords FROM folders WHERE id = 2"))
+
+            // 3) 새 컬럼에 LOT 기록을 저장할 수 있고, 기존 행은 quantity=1 로 시작한다.
+            conn.stmt(
+                "UPDATE photos SET lot = '255055017000120929', gtin = '00190090435414', " +
+                    "company = 'CooperVision', companyReason = 'gtin:00190090435414', " +
+                    "lotSource = 'barcode', productExpiry = '2033-01-31', productName = 'MyDay' WHERE id = 2"
+            ).close()
+            assertEquals(
+                listOf("255055017000120929|00190090435414|CooperVision|2033-01-31|MyDay|1"),
+                conn.queryStrings(
+                    "SELECT lot || '|' || gtin || '|' || company || '|' || productExpiry || '|' || productName || '|' || quantity FROM photos WHERE id = 2"
+                )
+            )
+        }
+    }
+
+    @Test
+    fun migrationChainV1ToV4_preservesTempPhotoAndProductCode() {
+        openDb("migration-1-4").use { conn ->
+            conn.createV1Schema()
+            conn.stmt(
+                "INSERT INTO photos (id, fileName, thumbName, capturedAt, expiresAt, status, expiredAt, width, height, sizeBytes) " +
+                    "VALUES (7, 'IMG_7.jpg', 'IMG_7.thumb.jpg', 700, 999, 'TEMP', NULL, 1600, 1200, 7000)"
+            ).close()
+
+            conn.applyMigration(WorkCamDatabase.MIGRATION_1_2)
+            conn.applyMigration(WorkCamDatabase.MIGRATION_2_3)
+            conn.applyMigration(WorkCamDatabase.MIGRATION_3_4)
+
+            // v1 사진이 LOT 기록 컬럼(null, quantity=1)과 함께 그대로 보존된다.
+            assertEquals(
+                listOf("7|null|TEMP|999|null|null|1"),
+                conn.queryStrings(
+                    "SELECT id || '|' || IFNULL(folderId, 'null') || '|' || status || '|' || expiresAt || "
+                        + "'|' || IFNULL(productCode, 'null') || '|' || IFNULL(lot, 'null') || '|' || quantity FROM photos"
+                )
+            )
+            assertEquals(1 + FolderPresets.entries.size, conn.queryStrings("SELECT name FROM folders").size)
+        }
+    }
 
     /**
      * JVM 테스트에서 Room `Migration.migrate(SupportSQLiteDatabase)` 를 그대로 실행하기 위한 최소 어댑터.

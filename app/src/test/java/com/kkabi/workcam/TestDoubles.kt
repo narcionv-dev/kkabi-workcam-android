@@ -73,6 +73,57 @@ internal class FakePhotoDao(initial: List<PhotoEntity> = emptyList()) : PhotoDao
         publish()
     }
 
+    override suspend fun findByGtinAndLot(gtin: String, lot: String): PhotoEntity? =
+        rows.values.filter { it.gtin == gtin && it.lot == lot }
+            .sortedWith(
+                compareBy<PhotoEntity> { if (it.folderId != null) 0 else 1 }
+                    .thenBy { it.id }
+            )
+            .firstOrNull()
+
+    override suspend fun findFiledByGtinAndLot(gtin: String, lot: String): PhotoEntity? =
+        rows.values.filter { it.folderId != null && it.gtin == gtin && it.lot == lot }
+            .minByOrNull { it.id }
+
+    override suspend fun incrementQuantity(id: Long) {
+        rows[id]?.let { rows[id] = it.copy(quantity = it.quantity + 1) }
+        publish()
+    }
+
+    override suspend fun updateQuantity(id: Long, quantity: Int) {
+        rows[id]?.let { rows[id] = it.copy(quantity = quantity) }
+        publish()
+    }
+
+    override suspend fun updateLotFields(
+        id: Long,
+        lot: String?,
+        productExpiry: String?,
+        gtin: String?,
+        company: String?,
+        lotSource: String?,
+        companyReason: String?,
+        productName: String?
+    ) {
+        rows[id]?.let {
+            rows[id] = it.copy(
+                lot = lot,
+                productExpiry = productExpiry,
+                gtin = gtin,
+                company = company,
+                lotSource = lotSource,
+                companyReason = companyReason,
+                productName = productName
+            )
+        }
+        publish()
+    }
+
+    override suspend fun updateCompany(id: Long, company: String?, companyReason: String?) {
+        rows[id]?.let { rows[id] = it.copy(company = company, companyReason = companyReason) }
+        publish()
+    }
+
     override suspend fun deleteById(id: Long) {
         rows.remove(id)
         deletedIds += id

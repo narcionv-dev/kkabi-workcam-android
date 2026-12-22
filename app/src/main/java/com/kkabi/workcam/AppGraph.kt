@@ -3,6 +3,8 @@ package com.kkabi.workcam
 import android.content.Context
 import com.kkabi.workcam.data.PhotoRepository
 import com.kkabi.workcam.data.WorkCamDatabase
+import com.kkabi.workcam.ocr.BarcodeReader
+import com.kkabi.workcam.ocr.MlKitBarcodeReader
 import com.kkabi.workcam.ocr.MlKitProductCodeOcr
 import com.kkabi.workcam.ocr.ProductCodeOcr
 import com.kkabi.workcam.settings.SettingsStore
@@ -18,6 +20,7 @@ class AppGraph private constructor(context: Context) {
     val galleryExporter: GalleryExporter = GalleryExporter(appContext)
     val settingsStore: SettingsStore = SettingsStore(appContext)
     val productCodeOcr: ProductCodeOcr = MlKitProductCodeOcr()
+    val barcodeReader: BarcodeReader = MlKitBarcodeReader()
     val repository: PhotoRepository = PhotoRepository(
         dao = database.photoDao(),
         folderDao = database.folderDao(),

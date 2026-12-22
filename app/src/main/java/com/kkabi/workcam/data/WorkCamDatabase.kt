@@ -12,7 +12,7 @@ import com.kkabi.workcam.domain.FolderPresets
 
 @Database(
     entities = [PhotoEntity::class, FilingFolderEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class WorkCamDatabase : RoomDatabase() {
@@ -100,6 +100,27 @@ abstract class WorkCamDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3(파일링 + 폴더 키워드) → v4(LOT·GTIN·EXP·회사·수량 기록).
+         *
+         * - `photos` 에 LOT 기록용 컬럼을 추가한다: `lot`, `productExpiry`, `gtin`, `company`,
+         *   `quantity`(기본 1), `lotSource`, `companyReason`, `productName`.
+         * - 모두 NULL 허용(또는 기본값 1)이라 기존 사진 행은 그대로 보존된다. 기존 임시보관·파일링
+         *   사진·폴더·`productCode` 데이터는 손대지 않으며 destructive migration 을 쓰지 않는다.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `lot` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `productExpiry` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `gtin` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `company` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `quantity` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `lotSource` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `companyReason` TEXT")
+                db.execSQL("ALTER TABLE `photos` ADD COLUMN `productName` TEXT")
+            }
+        }
+
         /** 안경원 실무 예시 프리셋 폴더를 이름이 없는 것만 넣는다(기본 폴더·기존 사용자 폴더 보존). */
         internal fun seedPresetFolders(db: SupportSQLiteDatabase, now: Long) {
             FolderPresets.entries.forEach { preset ->
@@ -111,7 +132,7 @@ abstract class WorkCamDatabase : RoomDatabase() {
             }
         }
 
-        /** 새 DB(v3)를 처음 만들 때 기본 폴더 1개 + 예시 프리셋 폴더를 시드한다. */
+        /** 새 DB(v4)를 처음 만들 때 기본 폴더 1개 + 예시 프리셋 폴더를 시드한다. */
         private val FRESH_SEED_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 val now = System.currentTimeMillis()
@@ -132,7 +153,7 @@ abstract class WorkCamDatabase : RoomDatabase() {
             Room.databaseBuilder(context.applicationContext, WorkCamDatabase::class.java, DB_NAME)
                 // 파일링 사진은 만기 없는 영구 보관이라 destructive migration 으로 잃으면 안 된다.
                 // 스키마가 바뀌면 반드시 안전한 Migration 을 추가한다.
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(FRESH_SEED_CALLBACK)
                 .build()
     }

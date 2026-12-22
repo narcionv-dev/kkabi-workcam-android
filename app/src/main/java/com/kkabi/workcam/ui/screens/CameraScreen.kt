@@ -595,7 +595,8 @@ private fun QuickCaptureCard(
                         )
                         Text(
                             text = "${ExpiryPolicy.dayLabel(latest.expiresAt, now)} · " +
-                                "만료 예정 $latestExpiryLabel",
+                                "만료 예정 $latestExpiryLabel" +
+                                if (latest.quantity > 1) " · 수량 ×${latest.quantity}" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

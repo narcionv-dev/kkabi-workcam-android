@@ -63,6 +63,8 @@ import com.kkabi.workcam.domain.formatBytes
 import com.kkabi.workcam.domain.formatRemainingShort
 import com.kkabi.workcam.ui.WorkCamViewModel
 import com.kkabi.workcam.ui.components.FolderPickerDialog
+import com.kkabi.workcam.ui.components.LotEditDialog
+import com.kkabi.workcam.ui.components.LotSummaryCard
 import com.kkabi.workcam.ui.components.PhotoImage
 import com.kkabi.workcam.ui.components.ProductCodeEditDialog
 import kotlinx.coroutines.delay
@@ -82,6 +84,7 @@ fun PhotoDetailScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
     var showCodeEditor by remember { mutableStateOf(false) }
+    var showLotEditor by remember { mutableStateOf(false) }
     val now by produceState(initialValue = System.currentTimeMillis(), photo.id) {
         while (true) {
             delay(30_000)
@@ -252,6 +255,14 @@ fun PhotoDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                Spacer(Modifier.height(10.dp))
+
+                // LOT 기록 — 회사·제품·GTIN·LOT·EXP·수량을 일반 OCR 보다 크게 강조
+                LotSummaryCard(
+                    photo = photo,
+                    onEdit = { showLotEditor = true }
+                )
 
                 Spacer(Modifier.height(10.dp))
 
@@ -517,6 +528,14 @@ fun PhotoDetailScreen(
             vm = vm,
             photo = photo,
             onDismiss = { showCodeEditor = false }
+        )
+    }
+
+    if (showLotEditor) {
+        LotEditDialog(
+            vm = vm,
+            photo = photo,
+            onDismiss = { showLotEditor = false }
         )
     }
 

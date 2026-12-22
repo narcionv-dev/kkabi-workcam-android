@@ -7,14 +7,19 @@ import androidx.lifecycle.viewModelScope
 import com.kkabi.workcam.AppGraph
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.FolderResult
+import com.kkabi.workcam.data.LotRecordResult
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.CaptureSessionPolicy
+import com.kkabi.workcam.domain.CompanyClassifier
 import com.kkabi.workcam.domain.CompressionOption
+import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.FolderAutoClassifier
 import com.kkabi.workcam.domain.FolderSuggestion
+import com.kkabi.workcam.domain.LabelRecognizer
+import com.kkabi.workcam.domain.RecognizedLabel
 import com.kkabi.workcam.settings.AppSettings
 import com.kkabi.workcam.share.PhotoSharing
 import kotlinx.coroutines.CancellationException
@@ -31,6 +36,37 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.coroutines.coroutineContext
+
+/** 다이얼로그에서 보여 주는 현재 사진의 LOT 기록 요약. */
+data class PhotoLotUi(
+    val lot: String? = null,
+    val gtin: String? = null,
+    val productExpiry: String? = null,
+    val company: String? = null,
+    val companyReason: String? = null,
+    val productName: String? = null,
+    val lotSource: String? = null,
+    val quantity: Int = 1
+) {
+    val isRecommendedCompany: Boolean
+        get() = !company.isNullOrBlank() &&
+            company != ContactLensCompany.UNKNOWN.storageValue &&
+            companyReason != CompanyClassifier.REASON_MANUAL
+
+    val manualCompanySelected: Boolean
+        get() = companyReason == CompanyClassifier.REASON_MANUAL
+}
+
+internal fun PhotoEntity.toLotUi(): PhotoLotUi = PhotoLotUi(
+    lot = lot,
+    gtin = gtin,
+    productExpiry = productExpiry,
+    company = company ?: ContactLensCompany.UNKNOWN.storageValue,
+    companyReason = companyReason,
+    productName = productName,
+    lotSource = lotSource,
+    quantity = quantity
+)
 
 class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -84,6 +120,10 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     private val _ocrFolderSuggestion = MutableStateFlow<FolderSuggestion?>(null)
     val ocrFolderSuggestion: StateFlow<FolderSuggestion?> = _ocrFolderSuggestion.asStateFlow()
     private var dialogOcrText: String = ""
+
+    /** 폴더 저장·이동 다이얼로그에 보여 줄 현재 사진의 LOT·GTIN·회사 기록. */
+    private val _ocrLotState = MutableStateFlow<PhotoLotUi?>(null)
+    val ocrLotState: StateFlow<PhotoLotUi?> = _ocrLotState.asStateFlow()
 
     /** 촬영 직후 빠른 분류 카드(1장·연속 N장)의 자동 분류 추천. */
     private val _sessionSuggestion = MutableStateFlow<FolderSuggestion?>(null)
@@ -289,13 +329,9 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             val folderName = folders.value.firstOrNull { it.id == folderId }?.name ?: "폴더"
-            val changed = repository.filePhotos(ids, folderId, productCode)
+            val outcome = repository.filePhotosDetailed(ids, folderId, productCode)
             clearSessionIfIn(ids)
-            _message.value = if (changed > 0) {
-                FilingPolicy.fileMessage(folderName, changed)
-            } else {
-                FilingPolicy.fileNothingMessage()
-            }
+            _message.value = fileOutcomeMessage(folderName, outcome.changed, outcome.merged)
         }
     }
 
@@ -314,14 +350,47 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
             when (val result = repository.addFolder(rawName, rawKeywords)) {
                 is FolderResult.Invalid -> _message.value = result.message
                 is FolderResult.Success -> {
-                    val changed = repository.filePhotos(photoIds, result.folder.id, productCode)
+                    val outcome = repository.filePhotosDetailed(photoIds, result.folder.id, productCode)
                     clearSessionIfIn(photoIds)
-                    _message.value = if (changed > 0) {
-                        FilingPolicy.fileToNewFolderMessage(result.folder.name, changed)
-                    } else {
-                        FilingPolicy.folderAddedMessage(result.folder.name)
+                    _message.value = when {
+                        outcome.changed > 0 && outcome.merged > 0 ->
+                            "같은 GTIN·LOT 기록이 있어 ${outcome.merged}장은 수량 +1 로 합쳤습니다."
+                        outcome.changed > 0 -> FilingPolicy.fileToNewFolderMessage(result.folder.name, outcome.changed)
+                        else -> FilingPolicy.folderAddedMessage(result.folder.name)
                     }
                 }
+            }
+        }
+    }
+
+    /** 폴더 저장·이동 다이얼로그에서 회사를 직접 고른다(자동 추천 대신 manual 로 저장). */
+    fun selectCompany(photoIds: List<Long>, rawCompany: String?) {
+        val company = ContactLensCompany.fromStorage(rawCompany) ?: return
+        // 칩 선택을 즉시 반영하고 DB 에도 저장한다.
+        _ocrLotState.value = _ocrLotState.value?.copy(
+            company = company.storageValue,
+            companyReason = CompanyClassifier.REASON_MANUAL
+        )
+        viewModelScope.launch {
+            repository.updateCompany(photoIds, company.storageValue)
+        }
+    }
+
+    /** 사진 상세에서 LOT·GTIN·EXP·회사를 직접 수정한다. */
+    fun updateLotRecord(
+        photoId: Long,
+        rawLot: String?,
+        rawGtin: String?,
+        rawExpiry: String?,
+        rawCompany: String?
+    ) {
+        viewModelScope.launch {
+            val updated = repository.updateLotRecord(photoId, rawLot, rawGtin, rawExpiry, rawCompany)
+            _message.value = when {
+                updated == null -> "사진을 찾을 수 없습니다."
+                updated.lot == null && updated.gtin == null && updated.productExpiry == null ->
+                    "LOT 기록을 비웠습니다."
+                else -> "LOT 기록을 저장했습니다" + (updated.lot?.let { " · LOT $it" } ?: "")
             }
         }
     }
@@ -361,12 +430,17 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
                 dialogOcrText = batch.combinedText
                 _ocrSuggestions.value = batch.latestCodes
                 _ocrFolderSuggestion.value = FolderAutoClassifier.classify(dialogOcrText, folders.value)
+                // 로딩 중 사용자가 회사를 직접 골랐으면 그 선택을 유지한다.
+                if (_ocrLotState.value?.manualCompanySelected != true) {
+                    _ocrLotState.value = batch.latestPhoto?.toLotUi()
+                }
             } catch (t: CancellationException) {
                 throw t
             } catch (_: Throwable) {
                 dialogOcrText = ""
                 _ocrSuggestions.value = emptyList()
                 _ocrFolderSuggestion.value = null
+                _ocrLotState.value = null
             } finally {
                 if (ocrJob === coroutineContext[Job]) _ocrLoading.value = false
             }
@@ -380,6 +454,7 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         ocrJob = null
         _ocrSuggestions.value = emptyList()
         _ocrFolderSuggestion.value = null
+        _ocrLotState.value = null
         dialogOcrText = ""
         _ocrLoading.value = false
     }
@@ -394,13 +469,10 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         val job = viewModelScope.launch {
             _photoSuggestionLoading.value = true
             try {
-                val file = repository.getFiles(listOf(photoId)).firstOrNull()
-                if (file != null) {
-                    val result = graph.productCodeOcr.recognize(file)
-                    photoOcrText = result.rawText
-                    _photoSuggestedCode.value = result.productCodes.firstOrNull()
-                    _photoSuggestion.value = FolderAutoClassifier.classify(photoOcrText, folders.value)
-                }
+                val batch = recognizePhotos(listOf(photoId))
+                photoOcrText = batch.combinedText
+                _photoSuggestedCode.value = batch.latestCodes.firstOrNull()
+                _photoSuggestion.value = FolderAutoClassifier.classify(photoOcrText, folders.value)
             } catch (t: CancellationException) {
                 throw t
             } catch (_: Throwable) {
@@ -468,25 +540,67 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
 
     private data class OcrBatch(
         val combinedText: String,
-        val latestCodes: List<String>
+        val latestCodes: List<String>,
+        val latestLabel: RecognizedLabel? = null,
+        val latestPhoto: PhotoEntity? = null
     )
 
     /**
-     * 줄 단위로 나열된 사진 파일들을 온디바이스 OCR 로 읽는다.
+     * 줄 단위로 나열된 사진 파일들을 온디바이스 OCR + 바코드 스캔으로 읽는다.
      * 연속 촬영 묶음은 최근 [MAX_OCR_PHOTOS]장을 합산해 폴더 추천에 쓰고,
-     * 제품 코드 후보는 글자가 읽힌 가장 최근 사진의 결과를 돌려준다.
+     * 제품 코드·LOT 기록은 가장 최근 사진의 결과를 돌려준다.
+     * 읽은 LOT·GTIN·EXP·회사 추천은 사진 행에 바로 저장한다(사용자가 고친 manual 값은 유지).
      */
-    private suspend fun recognizePhotos(ids: List<Long>): OcrBatch {
+    private suspend fun recognizePhotos(ids: List<Long>, mergeDuplicates: Boolean = false): OcrBatch {
         val targets = ids.takeLast(MAX_OCR_PHOTOS)
-        val files = repository.getFiles(targets)
+        val entries = repository.getPhotosWithFiles(targets)
         val texts = ArrayList<String>()
         var latestCodes: List<String> = emptyList()
-        for (file in files) {
+        var latestLabel: RecognizedLabel? = null
+        var latestPhoto: PhotoEntity? = null
+        for ((photo, file) in entries) {
             val result = graph.productCodeOcr.recognize(file)
+            val barcode = runCatching { graph.barcodeReader.scan(file) }.getOrNull()
+            val label = LabelRecognizer.recognize(result.rawText, barcode?.rawValue)
             if (result.rawText.isNotBlank()) texts += result.rawText
             if (result.productCodes.isNotEmpty()) latestCodes = result.productCodes
+            latestLabel = label
+            latestPhoto = photo
         }
-        return OcrBatch(combinedText = texts.joinToString("\n"), latestCodes = latestCodes)
+        var savedPhoto = latestPhoto
+        val label = latestLabel
+        if (latestPhoto != null && label != null && !label.isEmpty) {
+            val outcome = repository.applyRecognition(
+                latestPhoto.id,
+                label,
+                mergeDuplicate = mergeDuplicates
+            )
+            when (outcome) {
+                is LotRecordResult.Saved -> savedPhoto = outcome.photo
+                is LotRecordResult.Merged -> {
+                    savedPhoto = outcome.keptPhoto
+                    _message.value = "같은 GTIN·LOT 기록이라 수량을 ${outcome.keptPhoto.quantity}(으)로 합쳤습니다."
+                }
+                is LotRecordResult.NotFound -> Unit
+            }
+        }
+        return OcrBatch(
+            combinedText = texts.joinToString("\n"),
+            latestCodes = latestCodes,
+            latestLabel = latestLabel,
+            latestPhoto = savedPhoto
+        )
+    }
+
+    /** 파일링 결과 메시지 — 같은 GTIN+LOT 으로 수량이 합쳐진 경우를 함께 알린다. */
+    private fun fileOutcomeMessage(folderName: String, changed: Int, merged: Int): String = when {
+        changed > 0 && merged > 0 && merged == changed ->
+            "같은 GTIN·LOT 기록이 있어 ${merged}건의 수량을 +1 했습니다."
+        changed > 0 && merged > 0 ->
+            FilingPolicy.fileMessage(folderName, changed - merged) +
+                " (같은 GTIN·LOT ${merged}건은 수량 +1)"
+        changed > 0 -> FilingPolicy.fileMessage(folderName, changed)
+        else -> FilingPolicy.fileNothingMessage()
     }
 
     /** 이번 촬영 묶음의 OCR 텍스트로 폴더 자동 분류 추천을 계산한다(연속 촬영 중에는 잠깐 모았다가 실행). */
@@ -501,7 +615,8 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         _sessionSuggestionLoading.value = true
         try {
             delay(SESSION_OCR_DEBOUNCE_MS)
-            val batch = recognizePhotos(ids)
+            // 촬영 직후에는 같은 GTIN+LOT 기록을 새로 만들지 않고 수량으로 합친다.
+            val batch = recognizePhotos(ids, mergeDuplicates = true)
             sessionOcrText = batch.combinedText
             _sessionSuggestedCode.value = batch.latestCodes.firstOrNull()
             _sessionSuggestion.value = FolderAutoClassifier.classify(sessionOcrText, folders.value)

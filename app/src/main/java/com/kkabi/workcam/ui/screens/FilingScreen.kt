@@ -65,12 +65,16 @@ import androidx.compose.ui.unit.dp
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
+import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.LotParser
 import com.kkabi.workcam.domain.ProductCodeParser
 import com.kkabi.workcam.domain.SelectionPolicy
 import com.kkabi.workcam.ui.WorkCamViewModel
+import com.kkabi.workcam.ui.components.CompanyBadge
 import com.kkabi.workcam.ui.components.FolderNameDialog
 import com.kkabi.workcam.ui.components.FolderPickerDialog
+import com.kkabi.workcam.ui.components.LotBadge
 import com.kkabi.workcam.ui.components.PhotoImage
 import com.kkabi.workcam.ui.components.ProductCodeBadge
 
@@ -101,6 +105,21 @@ fun FilingScreen(
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val searching = searchQuery.isNotBlank()
+    // 회사 필터 — null = 전체. 선택하면 모든 폴더에서 해당 회사 사진만 보여 준다.
+    var companyFilterRaw by rememberSaveable { mutableStateOf<String?>(null) }
+    val companyFilter = ContactLensCompany.fromStorage(companyFilterRaw)
+    val companyCounts = remember(filedPhotos) {
+        filedPhotos.groupingBy { it.lotCompany }.eachCount()
+    }
+    val companyFilterOrder = listOf(
+        ContactLensCompany.ALCON,
+        ContactLensCompany.ACUVUE,
+        ContactLensCompany.COOPER_VISION,
+        ContactLensCompany.BAUSCH_LOMB,
+        ContactLensCompany.INTEROJO,
+        ContactLensCompany.UNKNOWN,
+        ContactLensCompany.ETC
+    )
 
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -110,9 +129,16 @@ fun FilingScreen(
     var renameTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
 
-    val visiblePhotos: List<PhotoEntity> = remember(filedPhotos, selectedFolder?.id, searchQuery) {
-        val base = if (searching) {
-            filedPhotos.filter { ProductCodeParser.matches(it.productCode, searchQuery) }
+    val visiblePhotos: List<PhotoEntity> = remember(filedPhotos, selectedFolder?.id, searchQuery, companyFilterRaw) {
+        val activeCompany = ContactLensCompany.fromStorage(companyFilterRaw)
+        val base = if (searching || activeCompany != null) {
+            filedPhotos.filter { photo ->
+                val companyOk = activeCompany == null || photo.lotCompany == activeCompany
+                val queryOk = !searching ||
+                    ProductCodeParser.matches(photo.productCode, searchQuery) ||
+                    LotParser.matches(photo.lot, searchQuery)
+                companyOk && queryOk
+            }
         } else {
             val folderId = selectedFolder?.id
             if (folderId == null) emptyList() else filedPhotos.filter { it.folderId == folderId }
@@ -174,11 +200,11 @@ fun FilingScreen(
         // 임시 보관(7일) ↔ 파일링(폴더) 공간 전환 탭
         VaultSpaceTabs(selected = space, onSelect = { onSpaceChange(it) })
 
-        // 제품 코드 검색 필터
+        // LOT · 제품 코드 검색 필터
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("제품 코드 검색 (예: RB5154)") },
+            placeholder = { Text("LOT · 제품 코드 검색 (예: 2550550, RB5154)") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -193,18 +219,59 @@ fun FilingScreen(
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         )
 
-        if (searching) {
+        // 회사별 필터 칩 — 각 회사의 저장 사진 개수 표시
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "company-all") {
+                FilterChip(
+                    selected = companyFilter == null,
+                    onClick = {
+                        companyFilterRaw = null
+                        exitSelection()
+                    },
+                    label = { Text("전체 ${filedPhotos.size}") }
+                )
+            }
+            items(companyFilterOrder, key = { it.name }) { company ->
+                val count = companyCounts[company] ?: 0
+                // 기타는 저장된 사진이 있을 때만 칩을 보여 준다.
+                if (company != ContactLensCompany.ETC || count > 0) {
+                    FilterChip(
+                        selected = companyFilter == company,
+                        onClick = {
+                            companyFilterRaw = company.storageValue
+                            exitSelection()
+                        },
+                        label = { Text("${company.filterLabel} $count") }
+                    )
+                }
+            }
+        }
+
+        if (searching || companyFilter != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val label = buildString {
+                    companyFilter?.let { append("회사: ${it.storageValue}") }
+                    if (searching) {
+                        if (isNotEmpty()) append(" · ")
+                        append("LOT·제품 코드 '${searchQuery.trim().uppercase()}'")
+                    }
+                    append(" · 전체 폴더")
+                }
                 Text(
-                    text = "제품 코드 '${searchQuery.trim().uppercase()}' · 전체 폴더 검색",
+                    text = label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${visiblePhotos.size}장",
@@ -213,7 +280,7 @@ fun FilingScreen(
                 )
             }
         } else {
-            // 폴더 선택 칩
+            // 폴더 선택 칩 — 폴더를 고르면 회사 필터는 해제한다.
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -223,6 +290,7 @@ fun FilingScreen(
                         selected = folder.id == selectedFolder?.id,
                         onClick = {
                             selectedFolderId = folder.id
+                            companyFilterRaw = null
                             exitSelection()
                         },
                         label = { Text("${folder.name} ${folderCounts[folder.id] ?: 0}") },
@@ -325,15 +393,20 @@ fun FilingScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (searching) "일치하는 제품 코드가 없습니다" else "이 폴더에 저장된 사진이 없습니다",
+                        text = when {
+                            searching -> "일치하는 LOT·제품 코드가 없습니다"
+                            companyFilter != null -> "${companyFilter.filterLabel} 사진이 없습니다"
+                            else -> "이 폴더에 저장된 사진이 없습니다"
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (searching) {
-                            "제품 코드는 사진 상세에서 직접 입력·수정할 수 있습니다.\n코드 없이 저장한 사진은 「폴더 보기」에서 확인하세요."
-                        } else {
-                            "촬영 직후 「폴더 저장」 또는 임시 보관함에서 사진을 옮겨 보관하세요.\n폴더 사진은 만기 없이 유지됩니다."
+                        text = when {
+                            searching || companyFilter != null ->
+                                "LOT 은 일부만 입력해도 찾을 수 있고, 회사 필터와 함께 검색할 수 있습니다.\nLOT·회사는 사진 상세에서 직접 수정할 수 있습니다."
+                            else ->
+                                "촬영 직후 「폴더 저장」 또는 임시 보관함에서 사진을 옮겨 보관하세요.\n폴더 사진은 만기 없이 유지됩니다."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -357,7 +430,7 @@ fun FilingScreen(
                         FilingPhotoTile(
                             photo = photo,
                             thumbPath = vm.photoStore.thumbFile(photo).absolutePath,
-                            folderName = if (searching) {
+                            folderName = if (searching || companyFilter != null) {
                                 folders.firstOrNull { it.id == photo.folderId }?.name
                             } else {
                                 null
@@ -566,31 +639,65 @@ private fun FilingPhotoTile(
                 }
             }
         }
-        val code = photo.productCode
-        if (!code.isNullOrBlank()) {
-            ProductCodeBadge(
-                code = code,
+        val company = photo.lotCompany
+        if (photo.hasLot || company != ContactLensCompany.UNKNOWN) {
+            CompanyBadge(
+                company = company,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.TopStart)
                     .padding(4.dp)
             )
         }
-        if (folderName != null) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color(0xCC0B1018),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-            ) {
-                Text(
-                    text = folderName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            val lot = photo.lot
+            if (!lot.isNullOrBlank()) {
+                LotBadge(lot = lot, modifier = Modifier.fillMaxWidth(0.95f))
+            }
+            val code = photo.productCode
+            if (!code.isNullOrBlank()) {
+                ProductCodeBadge(code = code)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (folderName != null) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xCC0B1018)
+                ) {
+                    Text(
+                        text = folderName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (photo.quantity > 1) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Text(
+                        text = "×${photo.quantity}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }
