@@ -14,7 +14,7 @@ object GtinParser {
     const val GTIN_LENGTH = 14
     const val MAX_CANDIDATES = 3
 
-    private val labeled01Regex = Regex("\\(\\s*01\\s*\\)\\s*([0-9|OoIl][0-9|OoIl \\t\\r\\n-]{9,24})")
+    private val labeled01Regex = Regex("\\(\\s*01\\s*\\)\\s*[:：]?\\s*([0-9|OoIl][0-9|OoIl \\t\\r\\n-]{9,24})")
     private val rawGs1PrefixRegex = Regex("(?<![A-Z0-9])01([0-9]{14})")
     private val plainCandidateRegex = Regex("(?<![A-Z0-9])([0-9]{12,14})(?![A-Z0-9])")
     private val lotLabelSpanRegex = Regex(

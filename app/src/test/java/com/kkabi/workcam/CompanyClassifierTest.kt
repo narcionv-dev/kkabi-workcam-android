@@ -132,6 +132,102 @@ class CompanyClassifierTest {
     }
 
     @Test
+    fun cooperVisionBiofinityGtins_fromRealPhotos_recommendsCompanyAndProductLine() {
+        val toricGtins = listOf(
+            "00195071443709", "00195071436930", "00195071436466",
+            "00195071457256", "00195071469532", "00195071462977"
+        )
+        toricGtins.forEach { gtin ->
+            val result = CompanyClassifier.classify(gtin, "")
+            assertEquals("GTIN $gtin", ContactLensCompany.COOPER_VISION, result.company)
+            assertEquals("GTIN $gtin", "gtin:$gtin", result.reason)
+            assertEquals("GTIN $gtin", "Biofinity toric", result.productName)
+            assertTrue(result.isRecommended)
+        }
+        val sphere = CompanyClassifier.classify("00195071352964", "")
+        assertEquals(ContactLensCompany.COOPER_VISION, sphere.company)
+        assertEquals("gtin:00195071352964", sphere.reason)
+        assertEquals("Biofinity sphere", sphere.productName)
+    }
+
+    @Test
+    fun acuvueGtins_fromRealPhotos_recommendsCompanyAndProductLine() {
+        // ACUVUE OASYS 뒷면 2종 — 제품라인 OASYS
+        listOf("00733905562730", "00733905562723").forEach { gtin ->
+            val result = CompanyClassifier.classify(gtin, "")
+            assertEquals("GTIN $gtin", ContactLensCompany.ACUVUE, result.company)
+            assertEquals("GTIN $gtin", "gtin:$gtin", result.reason)
+            assertEquals("GTIN $gtin", "OASYS", result.productName)
+            assertTrue(result.isRecommended)
+        }
+        // 제품라인을 특정하지 않은 Acuvue 3종 — 회사만 브랜드 `Acuvue` 로 기록
+        listOf("00733905819810", "00888290550951", "00888290550937").forEach { gtin ->
+            val result = CompanyClassifier.classify(gtin, "")
+            assertEquals("GTIN $gtin", ContactLensCompany.ACUVUE, result.company)
+            assertEquals("GTIN $gtin", "gtin:$gtin", result.reason)
+            assertEquals("Acuvue", result.productName)
+        }
+    }
+
+    @Test
+    fun acuvuePrefix_neverGuessesCompany_evenWith0088829Or0073390() {
+        // 0088829… GTIN 이라도 사전에 없으면 추측하지 않는다(8014 코드가 733905… 여도 마찬가지).
+        assertEquals(ContactLensCompany.UNKNOWN, CompanyClassifier.classify("00888290000000", "").company)
+        assertEquals(ContactLensCompany.UNKNOWN, CompanyClassifier.classify("0088829", "").company)
+        assertEquals(ContactLensCompany.UNKNOWN, CompanyClassifier.classify("00733905562731", "").company)
+        assertEquals(ContactLensCompany.UNKNOWN, CompanyClassifier.classify("00195071443700", "").company)
+        // 사전에 있는 0088829… GTIN 은 접두사와 무관하게 전체 일치로 Acuvue 추천
+        assertEquals(ContactLensCompany.ACUVUE, CompanyClassifier.classify("00888290550951", "").company)
+    }
+
+    @Test
+    fun acuvueOcrProductLines_areRecognized() {
+        val cases = mapOf(
+            "1-DAY ACUVUE OASYS MAX" to "OASYS MAX",
+            "ACUVUE OASYS MAX" to "OASYS MAX",
+            "ACUVUE OASYS" to "OASYS",
+            "OASYS for ASTIGMATISM" to "OASYS",
+            "OASYS 1-DAY" to "OASYS",
+            "OASYS MULTIFOCAL" to "OASYS",
+            "1-DAY ACUVUE MOIST" to "MOIST",
+            "MOIST MULTIFOCAL" to "MOIST",
+            "MOIST ASTIGMATISM" to "MOIST",
+            "ACUVUE VITA" to "VITA",
+            "1-DAY ACUVUE TruEye" to "TruEye",
+            "1-DAY ACUVUE DEFINE" to "DEFINE"
+        )
+        cases.forEach { (text, expectedLine) ->
+            val result = CompanyClassifier.classify(null, text)
+            assertEquals("OCR '$text'", ContactLensCompany.ACUVUE, result.company)
+            assertEquals("OCR '$text'", expectedLine, result.productName)
+            assertTrue("OCR '$text'", result.isRecommended)
+            assertTrue(result.reason.startsWith("brand:"))
+        }
+        // 아큐브 한국어 표기(오아시스)는 영문 브랜드가 없을 때만 참고
+        assertEquals(ContactLensCompany.ACUVUE, CompanyClassifier.classify(null, "ACUVUE OASYS").company)
+    }
+
+    @Test
+    fun cooperVisionAndAlconOcrProductLines_areRecognized() {
+        val cases = mapOf(
+            "Biofinity (6) toric" to (ContactLensCompany.COOPER_VISION to "Biofinity toric"),
+            "Biofinity sphere" to (ContactLensCompany.COOPER_VISION to "Biofinity sphere"),
+            "1 day asphere" to (ContactLensCompany.COOPER_VISION to "1 day asphere"),
+            "1 day toric" to (ContactLensCompany.COOPER_VISION to "1 day toric"),
+            "MyDay (30) 1 day toric" to (ContactLensCompany.COOPER_VISION to "MyDay"),
+            "TOTAL 30 ONE-MONTH REPLACEMENT CONTACT LENSES" to (ContactLensCompany.ALCON to "TOTAL 30"),
+            "DAILIES TOTAL 1 ONE-DAY CONTACT LENSES" to (ContactLensCompany.ALCON to "DAILIES TOTAL 1"),
+            "WATER CLUB By Alcon" to (ContactLensCompany.ALCON to null)
+        )
+        cases.forEach { (text, expected) ->
+            val result = CompanyClassifier.classify(null, text)
+            assertEquals("OCR '$text' company", expected.first, result.company)
+            assertEquals("OCR '$text' productLine", expected.second, result.productName)
+            assertTrue("OCR '$text'", result.isRecommended)
+        }
+    }
+
+    @Test
     fun companyValues_andManualReason_areSupported() {
         listOf(
             "Alcon", "Acuvue(J&J)", "CooperVision", "Bausch+Lomb",

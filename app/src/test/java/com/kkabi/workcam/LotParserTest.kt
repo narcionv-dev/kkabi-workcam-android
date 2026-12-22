@@ -175,5 +175,103 @@ class LotParserTest {
             listOf("255055017000120929"),
             LotParser.extractCandidates("(01) 00190090435414\n(10) 255055017000120929")
         )
+        // 콜론이 찍힌 GTIN (01): … 도 LOT 로 중복 추출하지 않는다
+        assertEquals(
+            listOf("310965200590090017"),
+            LotParser.extractCandidates("GTIN (01): 00195071443709\nLOT (10): 310965200590090017")
+        )
+    }
+
+    @Test
+    fun extractsRealAcuvueLots_excludes8014AndGtinAndDates() {
+        // 181077 ACUVUE OASYS 뒷면 2박스 — (8014)733905C1DZ 는 LOT 가 아니다
+        val oasysTwoBoxes = """
+            (01)00733905562730(11)260705
+            (17)310701(10)B01BCF4J6R
+            (8014)733905C1DZ
+            LOT B01BCF4J6R
+            (01)00733905562723(11)260731
+            (17)310701(10)B01BGQG6WC
+            (8014)733905C1DZ
+            LOT B01BGQG6WC
+        """.trimIndent()
+        val oasysLots = LotParser.extractCandidates(oasysTwoBoxes)
+        assertEquals(listOf("B01BCF4J6R", "B01BGQG6WC"), oasysLots)
+        assertTrue(oasysLots.none { it.contains("733905") })
+        assertTrue(oasysLots.none { it == "00733905562730" || it == "00733905562723" })
+
+        // 182072 ACUVUE 20자리 영숫자 LOT S878130102000002S9 + (8014)73390SF1EA
+        val moist = """
+            (01)00733905819810
+            (11)260526(17)310501
+            (10)S878130102000002S9
+            (8014)73390SF1EA
+            LOT S87813 0102 000002S9
+        """.trimIndent()
+        val moistLots = LotParser.extractCandidates(moist)
+        assertEquals(listOf("S878130102000002S9"), moistLots)
+        assertTrue(moistLots.none { it == "73390SF1EA" })
+
+        // 182036 4박스 스택 — (10) 이 여러 개(18자리 순수 숫자 + 영숫자 3개)
+        val fourBoxes = """
+            (01)00888290550951
+            (11)230203(17)280201
+            (10)334983510100000999
+            LOT 334983 5101 00000999
+            (01)00888290550951
+            (11)260808(17)310801
+            (10)V00ZWSB0F1
+            (8014)733905Z1G6
+            LOT V00ZWSB0F1
+            (01)00888290550937
+            (11)260806(17)310801
+            (10)V00ZWSC02G
+            (8014)733905Z1G6
+            LOT V00ZWSC02G
+            (01)00888290550937
+            (11)260806(17)310801
+            (10)V00ZWSC030
+            (8014)733905Z1G6
+            LOT V00ZWSC030
+        """.trimIndent()
+        val stackLots = LotParser.extractCandidates(fourBoxes)
+        assertEquals(
+            listOf("334983510100000999", "V00ZWSB0F1", "V00ZWSC02G", "V00ZWSC030"),
+            stackLots
+        )
+        assertTrue(stackLots.none { it.contains("733905") })
+        assertTrue(stackLots.none { it.startsWith("0088829") })
+        assertEquals("V00ZWSB0F1", LotParser.extractBest(fourBoxes.substringAfter("(10)V00ZWSB0F1")))
+    }
+
+    @Test
+    fun alconWaterClubStickerCode_isNeverTreatedAsLot() {
+        // 실물 Alcon DAILIES TOTAL 1 / TOTAL 30 사진의 WATER CLUB 스티커 8자리 코드
+        val waterClubOcr = """
+            DAILIES TOTAL 1
+            Alcon
+            WATER CLUB
+            By Alcon
+            A2O7O4S4
+            WATER CLUB By Alcon
+            A2V2E8Z6
+        """.trimIndent()
+        assertTrue(LotParser.extractCandidates(waterClubOcr).isEmpty())
+
+        val total30Ocr = """
+            TOTAL 30
+            WATER CLUB By Alcon
+            A3Y2B5X5
+            WATER CLUB By Alcon
+            A1I9H9R8
+        """.trimIndent()
+        assertTrue(LotParser.extractCandidates(total30Ocr).isEmpty())
+
+        // 스티커 문맥에서 LOT 라벨이 잘못 붙어도 8자리 스티커 코드는 거절한다
+        assertTrue(LotParser.extractCandidates("WATER CLUB By Alcon\nLOT A3Y2B5X5").isEmpty())
+        // 8자리 영숫자는 애초에 표기 없는 LOT 최소 길이(10자)보다 짧다
+        assertTrue(LotParser.extractCandidates("A3Y2B5X5").isEmpty())
+        // 같은 모양이라도 WATER CLUB 스티커 문맥이 아니고 실제 LOT 라벨이면 일반 규칙을 따른다
+        assertEquals(listOf("L007MGZ2HM"), LotParser.extractCandidates("LOT(10): L007MGZ2HM"))
     }
 }

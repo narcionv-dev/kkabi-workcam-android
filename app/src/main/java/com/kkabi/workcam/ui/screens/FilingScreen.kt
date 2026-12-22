@@ -69,6 +69,7 @@ import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.FilingSearchPolicy
+import com.kkabi.workcam.domain.ProductLineNormalizer
 import com.kkabi.workcam.domain.SelectionPolicy
 import com.kkabi.workcam.ui.WorkCamViewModel
 import com.kkabi.workcam.ui.components.CompanyBadge
@@ -77,13 +78,15 @@ import com.kkabi.workcam.ui.components.FolderPickerDialog
 import com.kkabi.workcam.ui.components.LotBadge
 import com.kkabi.workcam.ui.components.PhotoImage
 import com.kkabi.workcam.ui.components.ProductCodeBadge
+import com.kkabi.workcam.ui.components.ProductLineBadge
 
 /**
  * 파일링(폴더별) 공간 — 만기 없는 영구 보관.
  *
  * - 폴더별 사진 모아 보기(3열 그리드) · 폴더 추가 / 이름 변경 / 삭제(소속 사진 동시 정리)
  * - 사진마다 제품 코드(품번·모델코드) 배지를 모노스페이스로 따로 표시
- * - 제품 코드·LOT 검색 필터 — 입력하면 파일링 폴더와 임시 보관(7일) 사진을 함께 뒤져 일치하는 사진을 바로 보여 준다
+ * - 제품 코드·LOT·EXP(유효기한) 검색 필터 — 입력하면 파일링 폴더와 임시 보관(7일) 사진을 함께 뒤져 일치하는 사진을 바로 보여 준다
+ * - 회사 칩을 고르면 아래에 제품라인 서브칩(전체 + 제품라인별 개수)이 펼쳐져 원탭 2단 필터링(회사 → 제품라인)
  * - 사진 상세의 `같은 LOT 검색` 이 [WorkCamViewModel.filingSearch] 를 채우면 여기서 그 상태를 그대로 보여 준다
  * - 길게 누르기/선택 → 다중 선택 → 공유(FileProvider)·갤러리 내보내기(MediaStore)·삭제
  */
@@ -111,9 +114,14 @@ fun FilingScreen(
     val searching = searchState.isSearching
     // 회사 필터 — null = 전체. 선택하면 파일링 폴더와 임시 보관 사진을 함께 뒤져 해당 회사 사진만 보여 준다.
     val companyFilter = searchState.company
+    // 제품라인(2차) 필터 — 회사 선택 시 그 회사 사진의 정규화 제품라인 그룹 중 하나. null = 회사 전체.
+    val productLineFilter = searchState.productLine
     val allPhotos = remember(filedPhotos, tempPhotos) { filedPhotos + tempPhotos }
     val companyCounts = remember(allPhotos) {
         allPhotos.groupingBy { it.lotCompany }.eachCount()
+    }
+    val productLineCounts = remember(allPhotos, companyFilter) {
+        FilingSearchPolicy.productLineCounts(allPhotos, companyFilter)
     }
     val companyFilterOrder = listOf(
         ContactLensCompany.ALCON,
@@ -198,7 +206,7 @@ fun FilingScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { vm.setFilingSearchQuery(it) },
-            placeholder = { Text("LOT · 제품 코드 검색 (예: 2550550, RB5154)") },
+            placeholder = { Text("LOT / EXP / 제품 코드 검색 (예: 2550550, 2033-01, RB5154)") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -244,6 +252,35 @@ fun FilingScreen(
             }
         }
 
+        // 2차 제품라인 서브칩 — 회사를 고르면 바로 아래에 펼쳐져 원탭 필터링(회사 → 제품라인)
+        if (companyFilter != null) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "product-line-all") {
+                    FilterChip(
+                        selected = productLineFilter == null,
+                        onClick = {
+                            vm.setFilingProductLineFilter(null)
+                            exitSelection()
+                        },
+                        label = { Text("전체 ${companyCounts[companyFilter] ?: 0}") }
+                    )
+                }
+                items(productLineCounts, key = { it.first }) { (line, count) ->
+                    FilterChip(
+                        selected = productLineFilter == line,
+                        onClick = {
+                            vm.setFilingProductLineFilter(line)
+                            exitSelection()
+                        },
+                        label = { Text("$line $count") }
+                    )
+                }
+            }
+        }
+
         if (searching || companyFilter != null) {
             Row(
                 modifier = Modifier
@@ -253,9 +290,13 @@ fun FilingScreen(
             ) {
                 val label = buildString {
                     companyFilter?.let { append("회사: ${it.storageValue}") }
+                    productLineFilter?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append("제품라인: $it")
+                    }
                     if (searching) {
                         if (isNotEmpty()) append(" · ")
-                        append("LOT·제품 코드 '${searchQuery.trim().uppercase()}'")
+                        append("검색 '${searchQuery.trim().uppercase()}'")
                     }
                     append(" · 파일링+임시보관 전체")
                 }
@@ -388,7 +429,8 @@ fun FilingScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = when {
-                            searching -> "일치하는 LOT·제품 코드가 없습니다"
+                            productLineFilter != null -> "${productLineFilter} 제품라인 사진이 없습니다"
+                            searching -> "일치하는 LOT·EXP·제품 코드가 없습니다"
                             companyFilter != null -> "${companyFilter.filterLabel} 사진이 없습니다"
                             else -> "이 폴더에 저장된 사진이 없습니다"
                         },
@@ -398,7 +440,7 @@ fun FilingScreen(
                     Text(
                         text = when {
                             searching || companyFilter != null ->
-                                "LOT 은 일부만 입력해도 찾을 수 있고, 회사 필터와 함께 검색할 수 있습니다.\n파일링 폴더와 7일 임시 보관 사진을 함께 찾습니다."
+                                "LOT·EXP 는 일부만 입력해도 찾을 수 있고, 회사·제품라인 필터와 함께 검색할 수 있습니다.\n파일링 폴더와 7일 임시 보관 사진을 함께 찾습니다."
                             else ->
                                 "촬영 직후 「폴더 저장」 또는 임시 보관함에서 사진을 옮겨 보관하세요.\n폴더 사진은 만기 없이 유지됩니다."
                         },
@@ -424,6 +466,7 @@ fun FilingScreen(
                         FilingPhotoTile(
                             photo = photo,
                             thumbPath = vm.photoStore.thumbFile(photo).absolutePath,
+                            productLine = ProductLineNormalizer.group(photo.productName),
                             folderName = if (searching || companyFilter != null) {
                                 // 검색 결과: 파일링 폴더 이름, 임시 보관 사진은 `임시보관` 으로 표시한다.
                                 folders.firstOrNull { it.id == photo.folderId }?.name ?: "임시보관"
@@ -590,6 +633,7 @@ fun FilingScreen(
 private fun FilingPhotoTile(
     photo: PhotoEntity,
     thumbPath: String,
+    productLine: String?,
     folderName: String?,
     selectionMode: Boolean,
     selected: Boolean,
@@ -635,13 +679,20 @@ private fun FilingPhotoTile(
             }
         }
         val company = photo.lotCompany
-        if (photo.hasLot || company != ContactLensCompany.UNKNOWN) {
-            CompanyBadge(
-                company = company,
+        if (photo.hasLot || company != ContactLensCompany.UNKNOWN || productLine != null) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(4.dp)
-            )
+                    .padding(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (photo.hasLot || company != ContactLensCompany.UNKNOWN) {
+                    CompanyBadge(company = company)
+                }
+                if (productLine != null) {
+                    ProductLineBadge(productLine = productLine)
+                }
+            }
         }
         Column(
             modifier = Modifier

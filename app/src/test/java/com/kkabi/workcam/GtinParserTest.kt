@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 /**
  * GTIN 파서 · GS1 AI 파서 테스트.
@@ -103,6 +104,19 @@ class GtinParserTest {
     }
 
     @Test
+    fun gs1Parser_rawDataMatrixWithAi11And8014_skipsThemAndExtractsLot() {
+        // Acuvue 실물 박스의 UDI DataMatrix 인코딩 순서 예: (01)(11)(17)(10) … FNC1 (8014)
+        val raw = "0100733905562730" + "11" + "260705" + "17" + "310701" +
+            "10" + "B01BCF4J6R" + "\u001D" + "8014" + "733905C1DZ"
+        val parsed = Gs1Parser.parse(raw)
+        assertEquals("00733905562730", parsed.gtin)
+        assertEquals("2031-07-01", parsed.expiry)
+        assertEquals("B01BCF4J6R", parsed.lot)
+        // (8014) 코드는 LOT 에 섞이지 않는다
+        assertEquals("B01BCF4J6R", parsed.lot?.takeIf { !it.contains("733905") })
+    }
+
+    @Test
     fun gs1Parser_handlesEan13BarcodeAndExpiryEdgeCases() {
         val parsed = Gs1Parser.parse("0190090435414")
         assertEquals("00190090435414", parsed.gtin)
@@ -122,6 +136,75 @@ class GtinParserTest {
         assertEquals("2033-01-31", Gs1Parser.extractExpiryFromText("(17) 330131 LOT 2550550"))
         assertEquals("2033-01-31", Gs1Parser.extractExpiryFromText("EXP 2033-01-31"))
         assertEquals("2033-01-31", Gs1Parser.extractExpiryFromText("사용기한 2033.01.31"))
+        // 실물 박스처럼 콜론과 yyyy-MM-dd 가 (17) 뒤에 인쇄된 경우
+        assertEquals("2030-04-30", Gs1Parser.extractExpiryFromText("EXP (17): 2030-04-30"))
+        assertEquals("2028-11-30", Gs1Parser.extractExpiryFromText("EXP (17): 2028-11-30\nLOT (10): 310795200490060094"))
+        assertEquals("2031-05-01", Gs1Parser.extractExpiryFromText("(17) 2031-05-01"))
         assertNull(Gs1Parser.extractExpiryFromText("LOT 255055017000120929"))
+    }
+
+    @Test
+    fun normalizesAndValidatesNewRealPhotoGtins() {
+        val cooper = listOf(
+            "00195071443709", "00195071436930", "00195071436466",
+            "00195071457256", "00195071469532", "00195071462977", "00195071352964"
+        )
+        val acuvue = listOf(
+            "00733905562730", "00733905562723", "00733905819810",
+            "00888290550951", "00888290550937"
+        )
+        (cooper + acuvue).forEach { gtin ->
+            assertEquals(gtin, GtinParser.normalize(gtin))
+            assertTrue("체크디짓 $gtin", GtinParser.isValidCheckDigit(gtin))
+        }
+        // 12자리 UPC-A 바코드에서도 정규화된다 (실물 Acuvue/EAN 바코드)
+        assertEquals("00733905562730", GtinParser.normalize("733905562730"))
+        assertEquals("00888290550951", GtinParser.normalize("888290550951"))
+        assertEquals("00733905819810", GtinParser.normalize("733905819810"))
+        assertEquals("00888290550937", GtinParser.normalize("888290550937"))
+        // 잘못된 체크디짓은 거절
+        assertNull(GtinParser.normalize("00195071443700"))
+        assertNull(GtinParser.normalize("00733905562731"))
+        assertNull(GtinParser.normalize("00888290550950"))
+    }
+
+    @Test
+    fun extractsNewPhotoGtinsFromColonPrintedOcrText() {
+        assertEquals(
+            listOf("00195071443709"),
+            GtinParser.extract("GTIN (01): 00195071443709\nEXP (17): 2030-04-30")
+        )
+        // 한 컷에 두 박스 — 두 GTIN 모두 추출하고 순서를 유지한다
+        assertEquals(
+            listOf("00195071436466", "00195071457256"),
+            GtinParser.extract(
+                "GTIN (01): 00195071436466\n(10) 310795200540080066\n" +
+                    "GTIN (01): 00195071457256\n(10) 310795200490060094"
+            )
+        )
+        // Acuvue 실물 인쇄 형식 `(01)00733905562730(11)260705`
+        assertEquals(
+            listOf("00733905562730"),
+            GtinParser.extract("(01)00733905562730(11)260705\n(17)310701(10)B01BCF4J6R")
+        )
+        assertEquals(
+            listOf("00888290550951"),
+            GtinParser.extract("(01)00888290550951\n(11)230203(17)280201\n(10)334983510100000999")
+        )
+    }
+
+    @Test
+    fun gs1ExpiryFormatting_isLocaleIndependent() {
+        val previous = Locale.getDefault()
+        try {
+            // 아라비아 숫자(٠١٢…)를 쓰는 로케일에서도 하이픈·ASCII 숫자로 고정되어야 한다.
+            Locale.setDefault(Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("2033-01-31", Gs1Parser.expiryFromYyMmDd("330131"))
+            assertEquals("2033-02-28", Gs1Parser.expiryFromYyMmDd("330200"))
+            assertEquals("2030-04-30", Gs1Parser.extractExpiryFromText("EXP (17): 2030-04-30"))
+            assertEquals("2031-05-01", Gs1Parser.extractExpiryFromText("사용기한 2031.05.01"))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

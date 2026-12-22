@@ -9,11 +9,23 @@ data class RecognizedLabel(
     val companyReason: String? = null,
     val productName: String? = null,
     val lotSource: String? = null,
-    val lotCandidates: List<String> = emptyList()
+    val lotCandidates: List<String> = emptyList(),
+    /** 한 컷·여러 패스에서 감지된 모든 GTIN 후보(대표 포함, 중복 제거). */
+    val candidateGtins: List<String> = emptyList(),
+    /** 한 컷·여러 패스에서 감지된 모든 LOT 후보(대표 포함, 중복 제거). */
+    val candidateLots: List<String> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = lot == null && gtin == null && productExpiry == null &&
             (company == null || company == ContactLensCompany.UNKNOWN.storageValue)
+
+    /** 한 컷에서 서로 다른 GTIN·LOT 후보가 2건 이상 감지됐는가(2~5박스 한 컷 촬영 안내용). */
+    val hasMultipleCandidates: Boolean
+        get() = candidateGtins.distinct().size > 1 || candidateLots.distinct().size > 1
+
+    /** 감지된 후보 수(가장 많은 쪽 기준, 대표 포함). */
+    val candidateCount: Int
+        get() = maxOf(candidateGtins.distinct().size, candidateLots.distinct().size)
 }
 
 /**
@@ -23,6 +35,8 @@ data class RecognizedLabel(
  *   (예: OCR `25505501700012092B` vs Barcode `255055017000120929` → 바코드 값 저장)
  * - 바코드에 LOT 가 없으면 OCR LOT 후보를 쓰고 `lotSource = "ocr"` 로 남긴다.
  * - GTIN 도 바코드 → OCR 순으로 우선한다.
+ * - 한 컷에 여러 바코드·여러 박스가 잡히면 대표 1건을 고르고, 모든 후보를
+ *   [RecognizedLabel.candidateGtins]/[RecognizedLabel.candidateLots] 에 남긴다(조용히 버리지 않는다).
  * - 회사는 [CompanyClassifier] 규칙(GTIN 전체 정확 일치 → OCR 브랜드 → 미확인)을 따른다.
  */
 object LabelRecognizer {
@@ -31,10 +45,24 @@ object LabelRecognizer {
     const val SOURCE_OCR = "ocr"
     const val SOURCE_MANUAL = "manual"
 
-    fun recognize(ocrText: String, barcodeRaw: String? = null): RecognizedLabel {
-        val gs1 = Gs1Parser.parse(barcodeRaw)
-        val barcodeGtin = gs1.gtin ?: GtinParser.normalize(barcodeRaw)
-        val barcodeLot = gs1.lot?.let { LotParser.sanitizeInput(it) }?.takeIf { it.isNotEmpty() }
+    /**
+     * @param barcodeRaw 대표 바코드 원문(없으면 [barcodeRawValues] 중에서 규칙으로 고른다)
+     * @param barcodeRawValues 한 컷·여러 패스에서 감지된 모든 바코드 원문(대표 포함)
+     */
+    fun recognize(
+        ocrText: String,
+        barcodeRaw: String? = null,
+        barcodeRawValues: List<String> = emptyList()
+    ): RecognizedLabel {
+        val barcodeValues = BarcodeSelectionPolicy.distinct(
+            listOfNotNull(barcodeRaw) + barcodeRawValues
+        )
+        val primaryRaw = barcodeRaw?.trim()?.takeIf { it.isNotEmpty() }
+            ?: BarcodeSelectionPolicy.choosePrimary(barcodeValues)
+        val primary = primaryRaw?.let { BarcodeSelectionPolicy.parse(it) }
+
+        val barcodeGtin = primary?.gtin
+        val barcodeLot = primary?.lot
 
         val ocrGtins = GtinParser.extract(ocrText)
         val gtin = barcodeGtin ?: ocrGtins.firstOrNull()
@@ -43,7 +71,7 @@ object LabelRecognizer {
         val ocrLot = ocrLotCandidates.firstOrNull { candidate ->
             candidate != gtin && candidate != barcodeGtin
         }
-        val expiry = gs1.expiry ?: Gs1Parser.extractExpiryFromText(ocrText)
+        val expiry = primary?.expiry ?: Gs1Parser.extractExpiryFromText(ocrText)
 
         val lot: String?
         val lotSource: String?
@@ -58,6 +86,12 @@ object LabelRecognizer {
             lotSource = null
         }
 
+        val parsedBarcodes = barcodeValues.map { BarcodeSelectionPolicy.parse(it) }
+        val candidateGtins = (parsedBarcodes.mapNotNull { it.gtin } + listOfNotNull(barcodeGtin) + ocrGtins)
+            .distinct()
+        val candidateLots = (parsedBarcodes.mapNotNull { it.lot } + ocrLotCandidates)
+            .distinct()
+
         val classification = CompanyClassifier.classify(gtin, ocrText)
         return RecognizedLabel(
             lot = lot,
@@ -67,7 +101,9 @@ object LabelRecognizer {
             companyReason = classification.reason,
             productName = classification.productName,
             lotSource = lotSource,
-            lotCandidates = ocrLotCandidates
+            lotCandidates = ocrLotCandidates,
+            candidateGtins = candidateGtins,
+            candidateLots = candidateLots
         )
     }
 

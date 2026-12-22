@@ -43,7 +43,9 @@ import com.kkabi.workcam.R
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.CompanyClassifier
 import com.kkabi.workcam.domain.ContactLensCompany
+import com.kkabi.workcam.domain.GtinParser
 import com.kkabi.workcam.domain.LabelRecognizer
+import com.kkabi.workcam.domain.ProductLineNormalizer
 import com.kkabi.workcam.ui.WorkCamViewModel
 
 /** 회사 선택 칩 줄 — 자동 추천 회사에는 `추천` 표시를 붙인다. */
@@ -89,6 +91,27 @@ fun CompanyBadge(
             text = "[${company.filterLabel}]",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** 제품라인 배지 — 그리드 타일에서 `Biofinity` · `OASYS MAX` 처럼 짧게 보여 준다. */
+@Composable
+fun ProductLineBadge(
+    productLine: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = Color(0xE60B1018),
+    contentColor: Color = Color(0xFFBAE6FD)
+) {
+    Surface(shape = RoundedCornerShape(6.dp), color = containerColor, modifier = modifier) {
+        Text(
+            text = productLine,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -225,6 +248,7 @@ fun LotSummaryCard(
             }
 
             val productName = photo.productName
+            val productLineGroup = ProductLineNormalizer.group(productName)
             if (!productName.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -233,6 +257,13 @@ fun LotSummaryCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (productLineGroup != null && productLineGroup != productName) {
+                    Text(
+                        text = "제품라인  $productLineGroup",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Spacer(Modifier.height(8.dp))
@@ -336,7 +367,12 @@ private fun LotFieldLabel(text: String) {
     )
 }
 
-/** 사진 상세에서 LOT·GTIN·EXP·회사를 직접 고치는 다이얼로그. */
+/**
+ * 사진 상세에서 LOT·GTIN·EXP·회사·제품라인을 직접 고치는 다이얼로그.
+ * - 회사를 바꾸지 않고 저장하면 기존 `companyReason`(추천 근거)을 유지한다.
+ * - GTIN 체크디짓이 틀리면 입력칸에 오류를 표시하고 저장을 막는다.
+ * - 회사에 맞는 제품라인을 칩으로 바로 고르거나 직접 입력할 수 있다.
+ */
 @Composable
 fun LotEditDialog(
     vm: WorkCamViewModel,
@@ -347,11 +383,17 @@ fun LotEditDialog(
     var gtin by remember(photo.id) { mutableStateOf(photo.gtin.orEmpty()) }
     var expiry by remember(photo.id) { mutableStateOf(photo.productExpiry.orEmpty()) }
     var company by remember(photo.id) { mutableStateOf(photo.lotCompany) }
+    var productLine by remember(photo.id) {
+        mutableStateOf(ProductLineNormalizer.normalizeProductName(photo.productName).orEmpty())
+    }
     val previousRecommended = if (photo.companyReason == CompanyClassifier.REASON_MANUAL) {
         null
     } else {
         photo.lotCompany.takeIf { it != ContactLensCompany.UNKNOWN }
     }
+    val gtinInvalid = gtin.trim().isNotEmpty() && GtinParser.normalize(gtin.trim()) == null
+    val normalizedLine = ProductLineNormalizer.normalizeProductName(productLine)
+    val lineOptions = ProductLineNormalizer.optionsFor(company)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -377,6 +419,16 @@ fun LotEditDialog(
                     label = { Text("GTIN (14자리)") },
                     placeholder = { Text("예: 00190090435414") },
                     singleLine = true,
+                    isError = gtinInvalid,
+                    supportingText = {
+                        if (gtinInvalid) {
+                            Text(
+                                text = "GTIN 체크디짓이 맞지 않습니다. 12~14자리 숫자를 확인해 주세요.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -399,21 +451,68 @@ fun LotEditDialog(
                 CompanySelectorRow(
                     selected = company,
                     recommended = previousRecommended,
-                    onSelect = { company = it }
+                    onSelect = { newCompany ->
+                        company = newCompany
+                        // 회사를 바꿨을 때 이전 회사의 제품라인이 남지 않도록 정리한다.
+                        if (normalizedLine != null && normalizedLine !in ProductLineNormalizer.optionsFor(newCompany)) {
+                            productLine = ""
+                        }
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "제품라인",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (lineOptions.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        lineOptions.forEach { option ->
+                            FilterChip(
+                                selected = normalizedLine == option,
+                                onClick = { productLine = option },
+                                label = { Text(option, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = productLine,
+                    onValueChange = { if (it.length <= ProductLineNormalizer.MAX_LENGTH + 10) productLine = it },
+                    label = { Text("제품라인 직접 입력") },
+                    placeholder = { Text("예: Biofinity toric, OASYS MAX") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "회사를 직접 고르면 '직접 선택'으로 저장됩니다. GTIN 은 체크디짓이 맞는 값만 저장됩니다.",
+                    text = "회사를 바꿀 때만 '직접 선택'으로 기록되고, 회사를 그대로 두면 기존 추천 근거가 유지됩니다. GTIN 은 체크디짓이 맞는 값만 저장됩니다.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                vm.updateLotRecord(photo.id, lot, gtin, expiry, company.storageValue)
-                onDismiss()
-            }) { Text("저장") }
+            TextButton(
+                onClick = {
+                    vm.updateLotRecord(
+                        photoId = photo.id,
+                        rawLot = lot,
+                        rawGtin = gtin,
+                        rawExpiry = expiry,
+                        rawCompany = company.storageValue,
+                        rawProductName = productLine
+                    )
+                    onDismiss()
+                },
+                enabled = !gtinInvalid
+            ) { Text("저장") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("취소") }

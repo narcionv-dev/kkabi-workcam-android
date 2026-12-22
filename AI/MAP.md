@@ -1,6 +1,6 @@
 # kkabi-workcam-android MAP — 1장 구조 지도
 
-업무용 사진촬영 앱(앱 내부 임시 보관함 → 7일 뒤 자동 삭제, 중요한 사진은 갤러리 저장·공유·**만기 없는 파일링(폴더) 공간**에 영구 보관, 제품 코드 기록·검색, **온디바이스 한국어 OCR 기반 폴더 자동 분류 추천**, **콘택트렌즈 LOT·GTIN·EXP·제조 회사 추천·회사/LOT 검색·같은 GTIN+LOT 수량 합치기·오프라인 번들 바코드 인식·LOT 복사/같은 LOT 검색·내보내기 LOT 파일명**).
+업무용 사진촬영 앱(앱 내부 임시 보관함 → 7일 뒤 자동 삭제, 중요한 사진은 갤러리 저장·공유·**만기 없는 파일링(폴더) 공간**에 영구 보관, 제품 코드 기록·검색, **온디바이스 한국어 OCR 기반 폴더 자동 분류 추천**, **콘택트렌즈 LOT·GTIN·EXP·제조 회사 → 제품라인 2단 분류·회사/제품라인/LOT/EXP 검색·같은 GTIN+LOT 수량 합치기·오프라인 번들 바코드 다중 패스 인식·LOT 복사/같은 LOT 검색·내보내기 LOT 파일명**).
 Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1 · Room 2.6.1(v4) · WorkManager 2.9.1 · ML Kit text-recognition-korean 16.0.1(한글+라틴 온디바이스 OCR) · ML Kit barcode-scanning 17.3.0(오프라인 번들 DataMatrix·EAN-13·UPC-A·Code128).
 역할: `[까바]`(@narcion-spec) 구현 PR · `[까비]`(@narcionv-dev) 검수·병합·서명 CI·APK 전달(README 참고).
 
@@ -20,8 +20,10 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ FilingSearchPolicy.kt                파일링 검색 상태(검색어+회사 필터)·searchSameLot(회사 필터 전체 초기화)·visiblePhotos(검색/회사 필터 시 파일링+임시보관 통합 검색)
 │  ├─ PhotoNaming.kt                       파일명·날짜·용량 표기 + exportDisplayName(LOT 있으면 `LOT_<lot>.jpg`)·sanitizeLotForFileName·uniqueFileName(`_2` 접미사)
 │  ├─ GtinParser.kt / Gs1Parser.kt         GTIN-14 체크디짓·EAN-13/UPC-A 정규화, GS1 (01)/(17)/(10)·EXP yyyy-MM-dd
-│  ├─ CompanyClassifier.kt                 회사 추천(GTIN 전체 정확 일치 → OCR 브랜드 → 미확인), GtinCatalog, 지원 7개 회사 enum
-│  ├─ LabelRecognizer.kt                   OCR+바코드 통합(바코드 LOT 우선)·제품 코드/LOT 분리
+│  ├─ CompanyClassifier.kt                 회사 추천(GTIN 전체 정확 일치 → OCR 브랜드 → 미확인), GtinCatalog(실물 사진 GTIN 14종), 지원 7개 회사 enum
+│  ├─ ProductLineNormalizer.kt             제품라인(2차) 정규화·필터 그룹(Biofinity toric/sphere→Biofinity)·회사별 제품라인 옵션
+│  ├─ BarcodeSelectionPolicy.kt            다중 패스 바코드 후보 중복 제거·유용 신호 판단·대표(LOT→GTIN) 선택
+│  ├─ LabelRecognizer.kt                   OCR+바코드 통합(바코드 LOT 우선)·다중 후보(candidateGtins/candidateLots)·제품 코드/LOT 분리
 │  ├─ DeleteAllPolicy.kt                   임시보관 전체 삭제 대상(PENDING/TEMP/EXPIRED, 파일링 제외)·확인 문구
 │  ├─ CaptureSessionPolicy.kt              연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt                 해상도/화질 옵션·inSampleSize
@@ -34,7 +36,7 @@ app/src/main/java/com/kkabi/workcam/
 ├─ ocr/                                    온디바이스 한국어 OCR(한글+라틴) + 오프라인 번들 바코드
 │  ├─ ProductCodeOcr.kt                    OCR 계약(OcrTextResult: 원문 텍스트+제품 코드 후보, 테스트 대체 가능)
 │  ├─ MlKitProductCodeOcr.kt               ML Kit text-recognition-korean(한글+라틴 내장)·2048px 표본·취소 후 wait(NonCancellable)·비트맵/인식기 즉시 해제·LOT 토큰 제품 코드 제외
-│  ├─ BarcodeReader.kt / MlKitBarcodeReader.kt  ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128)·GS1 해석·BarcodeScanner/Bitmap 해제
+│  ├─ BarcodeReader.kt / MlKitBarcodeReader.kt  ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128)·다중 패스(원본→고대비→중앙/상하/좌우 2배 크롭)·후보 목록·BarcodeScanner/Bitmap 해제
 │  └─ TaskExtensions.kt                    Task.await()
 ├─ storage/                                PhotoStore(원본·썸네일·raw 캐시) · ImageCompressor(EXIF 보정)
 │                                          GalleryExporter(MediaStore 29+/레거시 26~28, export(): Boolean; 레거시 중복 이름은 `_2` 접미사) · ThumbnailLoader(LruCache 12MB)
@@ -45,12 +47,12 @@ app/src/main/java/com/kkabi/workcam/
    │                                       FolderDialogs(폴더 저장/이동+제품코드+회사 선택+📁 추천 행 · 폴더 이름+키워드 다이얼로그)
    ├─ screens/CameraScreen.kt              실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow 썸네일 스트립·📁 추천: [폴더명] 원탭 저장·공유·폴더 저장)
    ├─ screens/VaultScreen.kt               임시 보관(7일): VaultSpaceTabs·배너·필터·다중 선택(공유/갤러리/폴더로/연장/삭제)·필터/탭 변경 시 보이는 선택만 유지
-   ├─ screens/FilingScreen.kt              파일링(폴더): 회사 필터 칩(회사별 개수)·폴더 칩·추가/수정(키워드)·삭제·LOT/회사/제품코드 배지 그리드·LOT/제품 코드 검색(파일링+임시보관 통합, 임시보관 배지)·회사+LOT 동시 검색·다중 선택 — 검색 상태는 vm.filingSearch
+   ├─ screens/FilingScreen.kt              파일링(폴더): 회사 필터 칩(회사별 개수)·**제품라인 서브칩(전체+라인별 개수)**·폴더 칩·추가/수정(키워드)·삭제·LOT/회사/제품코드/제품라인 배지 그리드·LOT/EXP/제품 코드 검색(파일링+임시보관 통합, 임시보관 배지)·회사+제품라인+검색 동시 조합·다중 선택 — 검색 상태는 vm.filingSearch
    ├─ screens/PhotoDetailScreen.kt         공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드(회사 추천/직접선택·제품·GTIN·LOT·EXP·수량·✓바코드로읽음·LOT 복사·같은 LOT 검색)+수정 다이얼로그 + 제품 코드 + 📁 자동 분류 추천
    └─ screens/SettingsScreen.kt            압축 옵션·만료 안내·파일링/제품코드/LOT·제조사/자동 분류 안내·통계
-app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 21파일(153개): Expiry·FilingPolicy·ProductCodeParser·DeleteAll·CaptureSession·
+app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 23파일(194개): Expiry·FilingPolicy·ProductCodeParser·DeleteAll·CaptureSession·
                                             RepositoryDeleteAll·RepositoryFiling·FolderKeywords·FolderAutoClassifier·SelectionPolicy·FilingSearchPolicy·
-                                            LotParser·GtinParser·CompanyClassifier·LabelRecognizer·PlaceQuantity·
+                                            LotParser·GtinParser·CompanyClassifier·ProductLineNormalizer·BarcodeSelectionPolicy·LabelRecognizer·PlaceQuantity·
                                             WorkCamDatabaseMigration(sqlite-jdbc로 v2→v3·v3→v4·v1→v4 SQLite 검증)·Compression·Naming·ShareIntent·PhotoSharing (+공용 TestDoubles.kt)
 ```
 
@@ -65,14 +67,17 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 21파일(153개
 - `domain/ProductCodeParser.kt`(94) — `normalizeText` L32 · `sanitizeInput` L40 · `matches` L48 · `extractCandidates` L59
 - `domain/LotParser.kt` — `normalizeText`·`sanitizeInput`(L32)·`matches`(부분 일치·`LOT=` 접두)·`extractCandidates`(라벨/숫자 14~20자리/영문+숫자·줄바꿈 제거·OCR 오인식 보정)
 - `domain/GtinParser.kt` / `Gs1Parser.kt` — GTIN 정규화·체크디짓·추출 / GS1 `(01)`·`(17)`→`yyyy-MM-dd`·`(10)` LOT·괄호/원문/FNC1 파싱
-- `domain/CompanyClassifier.kt` — `ContactLensCompany`(7종)·`GtinCatalog`(전체 GTIN 정확 일치 2건)·`classify`(GTIN→브랜드→미확인)·`isRecommended`(manual 제외)
-- `domain/LabelRecognizer.kt` — `recognize`(바코드 LOT 우선)·`fromBarcode`·`productCodeCandidates`(LOT 토큰 제외)
+- `domain/CompanyClassifier.kt` — `ContactLensCompany`(7종)·`GtinCatalog`(전체 GTIN 정확 일치 14건: Biofinity 7·Acuvue 6·MyDay 1)·`classify`(GTIN→브랜드/제품라인→미확인)·`isRecommended`(manual 제외)
+- `domain/ProductLineNormalizer.kt` — `normalizeProductName`·`group`·`matchesQuery`·`optionsFor`/`groupsFor`(회사별 제품라인 — Acuvue OASYS MAX/OASYS/MOIST/VITA/TruEye/DEFINE)
+- `domain/BarcodeSelectionPolicy.kt` — `parse`·`distinct`·`hasUsefulSignal`·`usefulCandidates`·`choosePrimary`
+- `domain/LabelRecognizer.kt` — `recognize(ocrText, barcodeRaw, barcodeRawValues)`(바코드 LOT 우선·다중 후보)·`fromBarcode`·`productCodeCandidates`(LOT 토큰 제외)
 - `data/PhotoRepository.kt` — `applyRecognition` / `saveLotRecord`(같은 GTIN+LOT 수량 +1·`lotRecordMutex`)·`filePhotosDetailed`(파일링 중복 합치기)·`updateCompany` / `updateLotRecord`·`getPhotosWithFiles`
 - `ui/components/LotUi.kt` — `LotSummaryCard`(LOT 복사·같은 LOT 검색 버튼) · `CompanySelectorRow` · `CompanyBadge` · `LotBadge` · `LotEditDialog`
 - `domain/PhotoNaming.kt` — `exportDisplayName(epochMs, lot)`(LOT 있으면 `LOT_<정제한 LOT>.jpg`, 없으면 `IMG_…`) · `sanitizeLotForFileName` · `uniqueFileName`
 - `share/PhotoSharing.kt` — `ShareItem` · `shareDirectory`(cacheDir/workcam_share) · `prepareShareFiles` · `purgeStaleShareFiles`(24h) · `shareItems`(LOT 이름으로 공유)
-- `domain/FilingSearchPolicy.kt` — `State` · `searchSameLot` · `matches` · `visiblePhotos`(검색/회사 필터 시 파일링+임시보관 통합)
-- `ocr/MlKitBarcodeReader.kt` — `BarcodeScanning.getClient`(DataMatrix·EAN-13·UPC-A·Code128)·`NonCancellable` 대기·`scanner.close()`/`bitmap.recycle()`
+- `domain/FilingSearchPolicy.kt` — `State`(query·companyFilter·productLineFilter) · `searchSameLot` · `matchesQuery`(제품코드·LOT·EXP·제품라인) · `expiryMatches` · `productLineCounts` · `visiblePhotos`(검색/필터 시 파일링+임시보관 통합)
+- `ocr/MlKitBarcodeReader.kt` — `BarcodeScanning.getClient`(DataMatrix·EAN-13·UPC-A·Code128)·1패스 원본→2패스 고대비→3패스 확대 크롭(유용 신호 없을 때만)·후보 수집·`NonCancellable` 대기·`scanner.close()`/`bitmap.recycle()`
+- `ui/components/LotUi.kt` — `ProductLineBadge` · `LotEditDialog`(GTIN 오류 표시·저장 차단·제품라인 칩/직접입력·회사 변경 시만 manual)
 - `domain/DeleteAllPolicy.kt`(41) — `targetStatuses`(PENDING/TEMP/EXPIRED) · `targetIds`(folderId==null 만) · `confirmMessage`
 - `domain/CaptureSessionPolicy.kt`(39) — `add` L14 · `remove` L18 · `retainExisting` L22 · `shareIds` L26 · `batchLabel` L30 · `clear` L34 · `shareLabel` L37
 - `ui/WorkCamApp.kt` — `WorkCamApp()` · `MainTab` · `vaultSpace`(TEMP/FILING) · `folderCountsByFolder` · 상세는 temp+filed 통합 조회
@@ -82,7 +87,7 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 21파일(153개
 - `data/WorkCamDatabase.kt` — `MIGRATION_1_2`(v1→v2) · `MIGRATION_2_3`(v2→v3: `folders` keywords 재생성·프리셋 시드) · `FRESH_SEED_CALLBACK`(새 DB 기본 폴더+프리셋 시드) · `seedPresetFolders`
 
 ## 버전 · 서명
-- 버전 단일 기준: 루트 `version.properties` (`versionCode=7`, `versionName=0.2.1`) — `app/build.gradle.kts`가 읽음
+- 버전 단일 기준: 루트 `version.properties` (`versionCode=8`, `versionName=0.3.0`) — `app/build.gradle.kts`가 읽음
 - 서명: Gradle 프로퍼티/환경변수(`WORKCAM_KEYSTORE_*`) > `keystore.properties`(gitignore, 예시 `keystore.properties.example`) · 없으면 debug 서명 폴백
 - CI 고정 키: 시크릿 `ANDROID_SIGNING_BUNDLE_BASE64`(keystore+`signing.properties` tar.gz→base64) · 지문 검증값은 `.github/workflows/build-apk.yml`의 `EXPECTED_SIGNING_SHA256`
 
