@@ -50,6 +50,12 @@ data class FilePhotosOutcome(
     val merged: Int = 0
 )
 
+/** 공유할 사진 — 앱 내부 원본 파일과 내보내기 표시 이름(갤러리·공유에서 보이는 이름). */
+data class SharePhoto(
+    val file: File,
+    val displayName: String
+)
+
 /** LOT 기록 저장 결과. 같은 GTIN+LOT 이 이미 있으면 새 행을 만들지 않고 수량을 +1 한다. */
 sealed interface LotRecordResult {
     data class Saved(val photo: PhotoEntity) : LotRecordResult
@@ -248,7 +254,10 @@ class PhotoRepository(
                 failed++
                 continue
             }
-            val exportedOk = galleryExporter.export(file, PhotoNaming.galleryDisplayName(photo.capturedAt))
+            val exportedOk = galleryExporter.export(
+                file,
+                PhotoNaming.exportDisplayName(photo.capturedAt, photo.lot)
+            )
             if (exportedOk) {
                 if (photo.isFiled) {
                     keptInFiling++
@@ -555,8 +564,19 @@ class PhotoRepository(
         )
     }
 
-    suspend fun getFiles(ids: List<Long>): List<File> = withContext(Dispatchers.IO) {
+    /**
+     * 공유할 사진 목록 — 내보내기 표시 이름은 `PhotoNaming.exportDisplayName` 규칙을 따른다.
+     * (LOT 가 있으면 `LOT_<lot>.jpg`, 없으면 기존 `IMG_<촬영시각>.jpg`)
+     */
+    suspend fun getSharePhotos(ids: List<Long>): List<SharePhoto> = withContext(Dispatchers.IO) {
         val byId = dao.findByIds(ids).associateBy { it.id }
-        ids.mapNotNull { id -> byId[id]?.let { photoStore.photoFile(it) } }
+        ids.mapNotNull { id ->
+            byId[id]?.let { photo ->
+                SharePhoto(
+                    file = photoStore.photoFile(photo),
+                    displayName = PhotoNaming.exportDisplayName(photo.capturedAt, photo.lot)
+                )
+            }
+        }
     }
 }

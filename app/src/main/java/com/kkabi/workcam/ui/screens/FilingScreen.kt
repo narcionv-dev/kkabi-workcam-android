@@ -62,13 +62,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.FilingPolicy
-import com.kkabi.workcam.domain.LotParser
-import com.kkabi.workcam.domain.ProductCodeParser
+import com.kkabi.workcam.domain.FilingSearchPolicy
 import com.kkabi.workcam.domain.SelectionPolicy
 import com.kkabi.workcam.ui.WorkCamViewModel
 import com.kkabi.workcam.ui.components.CompanyBadge
@@ -83,7 +83,8 @@ import com.kkabi.workcam.ui.components.ProductCodeBadge
  *
  * - 폴더별 사진 모아 보기(3열 그리드) · 폴더 추가 / 이름 변경 / 삭제(소속 사진 동시 정리)
  * - 사진마다 제품 코드(품번·모델코드) 배지를 모노스페이스로 따로 표시
- * - 제품 코드 검색 필터 — 입력하면 모든 폴더에서 일치하는 사진을 바로 보여 준다
+ * - 제품 코드·LOT 검색 필터 — 입력하면 파일링 폴더와 임시 보관(7일) 사진을 함께 뒤져 일치하는 사진을 바로 보여 준다
+ * - 사진 상세의 `같은 LOT 검색` 이 [WorkCamViewModel.filingSearch] 를 채우면 여기서 그 상태를 그대로 보여 준다
  * - 길게 누르기/선택 → 다중 선택 → 공유(FileProvider)·갤러리 내보내기(MediaStore)·삭제
  */
 @Composable
@@ -91,6 +92,7 @@ fun FilingScreen(
     vm: WorkCamViewModel,
     folders: List<FilingFolderEntity>,
     filedPhotos: List<PhotoEntity>,
+    tempPhotos: List<PhotoEntity>,
     folderCounts: Map<Long, Int>,
     space: VaultSpace,
     onSpaceChange: (VaultSpace) -> Unit,
@@ -103,13 +105,15 @@ fun FilingScreen(
         ?: folders.firstOrNull { it.isDefault }
         ?: folders.firstOrNull()
 
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val searching = searchQuery.isNotBlank()
-    // 회사 필터 — null = 전체. 선택하면 모든 폴더에서 해당 회사 사진만 보여 준다.
-    var companyFilterRaw by rememberSaveable { mutableStateOf<String?>(null) }
-    val companyFilter = ContactLensCompany.fromStorage(companyFilterRaw)
-    val companyCounts = remember(filedPhotos) {
-        filedPhotos.groupingBy { it.lotCompany }.eachCount()
+    // 검색어·회사 필터는 ViewModel 상태다 — 사진 상세의 `같은 LOT 검색` 이 검색어를 채우고 회사 필터를 전체로 초기화한다.
+    val searchState by vm.filingSearch.collectAsStateWithLifecycle()
+    val searchQuery = searchState.query
+    val searching = searchState.isSearching
+    // 회사 필터 — null = 전체. 선택하면 파일링 폴더와 임시 보관 사진을 함께 뒤져 해당 회사 사진만 보여 준다.
+    val companyFilter = searchState.company
+    val allPhotos = remember(filedPhotos, tempPhotos) { filedPhotos + tempPhotos }
+    val companyCounts = remember(allPhotos) {
+        allPhotos.groupingBy { it.lotCompany }.eachCount()
     }
     val companyFilterOrder = listOf(
         ContactLensCompany.ALCON,
@@ -129,22 +133,12 @@ fun FilingScreen(
     var renameTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<FilingFolderEntity?>(null) }
 
-    val visiblePhotos: List<PhotoEntity> = remember(filedPhotos, selectedFolder?.id, searchQuery, companyFilterRaw) {
-        val activeCompany = ContactLensCompany.fromStorage(companyFilterRaw)
-        val base = if (searching || activeCompany != null) {
-            filedPhotos.filter { photo ->
-                val companyOk = activeCompany == null || photo.lotCompany == activeCompany
-                val queryOk = !searching ||
-                    ProductCodeParser.matches(photo.productCode, searchQuery) ||
-                    LotParser.matches(photo.lot, searchQuery)
-                companyOk && queryOk
-            }
-        } else {
-            val folderId = selectedFolder?.id
-            if (folderId == null) emptyList() else filedPhotos.filter { it.folderId == folderId }
-        }
-        base.sortedWith(
-            compareByDescending<PhotoEntity> { it.capturedAt }.thenByDescending { it.id }
+    val visiblePhotos: List<PhotoEntity> = remember(filedPhotos, tempPhotos, selectedFolder?.id, searchState) {
+        FilingSearchPolicy.visiblePhotos(
+            filedPhotos = filedPhotos,
+            tempPhotos = tempPhotos,
+            selectedFolderId = selectedFolder?.id,
+            state = searchState
         )
     }
 
@@ -203,12 +197,12 @@ fun FilingScreen(
         // LOT · 제품 코드 검색 필터
         OutlinedTextField(
             value = searchQuery,
-            onValueChange = { searchQuery = it },
+            onValueChange = { vm.setFilingSearchQuery(it) },
             placeholder = { Text("LOT · 제품 코드 검색 (예: 2550550, RB5154)") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
+                    IconButton(onClick = { vm.setFilingSearchQuery("") }) {
                         Icon(Icons.Filled.Close, contentDescription = "검색 지우기")
                     }
                 }
@@ -228,10 +222,10 @@ fun FilingScreen(
                 FilterChip(
                     selected = companyFilter == null,
                     onClick = {
-                        companyFilterRaw = null
+                        vm.setFilingCompanyFilter(null)
                         exitSelection()
                     },
-                    label = { Text("전체 ${filedPhotos.size}") }
+                    label = { Text("전체 ${allPhotos.size}") }
                 )
             }
             items(companyFilterOrder, key = { it.name }) { company ->
@@ -241,7 +235,7 @@ fun FilingScreen(
                     FilterChip(
                         selected = companyFilter == company,
                         onClick = {
-                            companyFilterRaw = company.storageValue
+                            vm.setFilingCompanyFilter(company)
                             exitSelection()
                         },
                         label = { Text("${company.filterLabel} $count") }
@@ -263,7 +257,7 @@ fun FilingScreen(
                         if (isNotEmpty()) append(" · ")
                         append("LOT·제품 코드 '${searchQuery.trim().uppercase()}'")
                     }
-                    append(" · 전체 폴더")
+                    append(" · 파일링+임시보관 전체")
                 }
                 Text(
                     text = label,
@@ -290,7 +284,7 @@ fun FilingScreen(
                         selected = folder.id == selectedFolder?.id,
                         onClick = {
                             selectedFolderId = folder.id
-                            companyFilterRaw = null
+                            vm.setFilingCompanyFilter(null)
                             exitSelection()
                         },
                         label = { Text("${folder.name} ${folderCounts[folder.id] ?: 0}") },
@@ -404,7 +398,7 @@ fun FilingScreen(
                     Text(
                         text = when {
                             searching || companyFilter != null ->
-                                "LOT 은 일부만 입력해도 찾을 수 있고, 회사 필터와 함께 검색할 수 있습니다.\nLOT·회사는 사진 상세에서 직접 수정할 수 있습니다."
+                                "LOT 은 일부만 입력해도 찾을 수 있고, 회사 필터와 함께 검색할 수 있습니다.\n파일링 폴더와 7일 임시 보관 사진을 함께 찾습니다."
                             else ->
                                 "촬영 직후 「폴더 저장」 또는 임시 보관함에서 사진을 옮겨 보관하세요.\n폴더 사진은 만기 없이 유지됩니다."
                         },
@@ -431,7 +425,8 @@ fun FilingScreen(
                             photo = photo,
                             thumbPath = vm.photoStore.thumbFile(photo).absolutePath,
                             folderName = if (searching || companyFilter != null) {
-                                folders.firstOrNull { it.id == photo.folderId }?.name
+                                // 검색 결과: 파일링 폴더 이름, 임시 보관 사진은 `임시보관` 으로 표시한다.
+                                folders.firstOrNull { it.id == photo.folderId }?.name ?: "임시보관"
                             } else {
                                 null
                             },

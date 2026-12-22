@@ -45,8 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,9 +80,11 @@ fun PhotoDetailScreen(
     folders: List<FilingFolderEntity>,
     folderCounts: Map<Long, Int>,
     onClose: () -> Unit,
-    onExport: (List<Long>) -> Unit
+    onExport: (List<Long>) -> Unit,
+    onSearchSameLot: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var confirmDelete by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
     var showCodeEditor by remember { mutableStateOf(false) }
@@ -261,7 +265,18 @@ fun PhotoDetailScreen(
                 // LOT 기록 — 회사·제품·GTIN·LOT·EXP·수량을 일반 OCR 보다 크게 강조
                 LotSummaryCard(
                     photo = photo,
-                    onEdit = { showLotEditor = true }
+                    onEdit = { showLotEditor = true },
+                    onCopyLot = {
+                        val lot = photo.lot
+                        if (!lot.isNullOrBlank()) {
+                            clipboard.setText(AnnotatedString(lot))
+                            vm.postMessage("LOT 복사됨: $lot")
+                        }
+                    },
+                    onSearchSameLot = {
+                        val lot = photo.lot
+                        if (!lot.isNullOrBlank()) onSearchSameLot(lot)
+                    }
                 )
 
                 Spacer(Modifier.height(10.dp))

@@ -16,6 +16,7 @@ import com.kkabi.workcam.domain.CompressionOption
 import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.DeleteAllPolicy
 import com.kkabi.workcam.domain.FilingPolicy
+import com.kkabi.workcam.domain.FilingSearchPolicy
 import com.kkabi.workcam.domain.FolderAutoClassifier
 import com.kkabi.workcam.domain.FolderSuggestion
 import com.kkabi.workcam.domain.LabelRecognizer
@@ -89,6 +90,31 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val settings: StateFlow<AppSettings> = graph.settingsStore.settings
+
+    /** 파일링 화면 검색 상태(검색어 + 회사 필터). 사진 상세 `같은 LOT 검색` 으로도 채워진다. */
+    private val _filingSearch = MutableStateFlow(FilingSearchPolicy.State())
+    val filingSearch: StateFlow<FilingSearchPolicy.State> = _filingSearch.asStateFlow()
+
+    /** 파일링 화면 검색어를 바꾼다(회사 필터는 유지). */
+    fun setFilingSearchQuery(rawQuery: String) {
+        _filingSearch.value = _filingSearch.value.copy(query = rawQuery)
+    }
+
+    /** 파일링 화면 회사 필터를 바꾼다 — null 이면 전체. */
+    fun setFilingCompanyFilter(company: ContactLensCompany?) {
+        _filingSearch.value = _filingSearch.value.copy(companyFilter = company?.storageValue)
+    }
+
+    /**
+     * 사진 상세의 `같은 LOT 검색` — 해당 LOT 을 검색어로 채우고 회사 필터를 `전체`로 초기화한다.
+     * 파일링 화면(FilingScreen)은 이 상태를 그대로 읽어 검색 결과를 보여 준다.
+     * @return 검색 상태를 바꿨으면 true, 검색어로 쓸 수 있는 LOT 가 없으면 false.
+     */
+    fun searchSameLot(rawLot: String?): Boolean {
+        val next = FilingSearchPolicy.searchSameLot(rawLot, _filingSearch.value) ?: return false
+        _filingSearch.value = next
+        return true
+    }
 
     /** 이번 촬영 묶음 — 연속 촬영으로 방금 찍은 사진들을 촬영 순서대로 유지한다. */
     private val _sessionCaptured = MutableStateFlow<List<PhotoEntity>>(emptyList())
@@ -183,6 +209,10 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
             _scanning.value = true
             try {
                 graph.photoStore.purgeRawCache()
+                // 공유용 임시 복사본(cacheDir/workcam_share)도 오래된 것만 정리해 누수를 막는다.
+                runCatching {
+                    PhotoSharing.purgeStaleShareFiles(PhotoSharing.shareDirectory(getApplication()))
+                }
                 val result = repository.scanAndPurgeExpired()
                 if (announce) {
                     _message.value = when {
@@ -305,12 +335,15 @@ class WorkCamViewModel(app: Application) : AndroidViewModel(app) {
     /** 다른 앱으로 공유 — 갤러리 저장 여부와 무관하게 FileProvider URI 로 전달한다. */
     fun sharePhotos(context: Context, ids: List<Long>) {
         viewModelScope.launch {
-            val files = repository.getFiles(ids)
-            if (files.isEmpty()) {
+            val photos = repository.getSharePhotos(ids)
+            if (photos.isEmpty()) {
                 _message.value = "공유할 사진이 없습니다."
                 return@launch
             }
-            val opened = PhotoSharing.shareFiles(context, files)
+            val opened = PhotoSharing.shareItems(
+                context,
+                photos.map { PhotoSharing.ShareItem(it.file, it.displayName) }
+            )
             if (!opened) {
                 _message.value = "공유 시트를 열 수 있는 앱이 없습니다."
             }

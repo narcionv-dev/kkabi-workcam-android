@@ -3,7 +3,7 @@
 업무 촬영으로 기본 갤러리가 지저분해지는 것을 막는 **앱 내부 임시 보관함 중심 카메라** Android 앱 (Kotlin + Jetpack Compose + Material 3).
 
 - **안건 (노션)**: [업무용 사진촬영어플](https://app.notion.com/p/43b000b883c88030a481efe740cafed9)
-- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색 + **콘택트렌즈 LOT·GTIN·EXP·제조 회사 구분·회사/LOT 동시 검색·같은 GTIN+LOT 수량 합산**
+- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색 + **콘택트렌즈 LOT·GTIN·EXP·제조 회사 구분·회사/LOT 동시 검색·같은 GTIN+LOT 수량 합산·LOT 복사·같은 LOT 검색·내보내기 LOT 파일명**
 - **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1(v4) · WorkManager 2.9.1 · ML Kit `text-recognition-korean` 16.0.1(온디바이스 한글+라틴 OCR) · ML Kit `barcode-scanning` 17.3.0(오프라인 번들 바코드 모델)
 
 ## 역할 분담
@@ -18,6 +18,11 @@
 
 ## 변경 이력
 
+- **0.2.1** (`versionCode 7`) — **LOT 복사 · 같은 LOT 검색 · 내보내기 파일명에 LOT**:
+  - **LOT 복사**: 사진 상세 `LOT 기록` 카드의 LOT 값 아래에 **`LOT 복사`** 버튼을 추가했다. 탭하면 클립보드에 LOT 문자열을 복사하고 `LOT 복사됨: <lot>` 스낵바로 알린다. LOT 가 없으면 두 버튼을 숨긴다.
+  - **같은 LOT 검색**: 같은 카드의 **`같은 LOT 검색`** 버튼을 탭하면 파일링(폴더) 화면으로 이동하면서 검색어에 해당 LOT 이 자동 입력되고 회사 필터는 `전체`로 초기화된다. 검색어·회사 필터가 걸린 동안에는 파일링 폴더뿐 아니라 **임시 보관(미분류·7일 보관) 사진까지** 함께 뒤져 다른 회사·미확인 분류나 임시 보관함에 있는 동일 LOT 도 빠짐없이 보여 준다(임시 보관 사진은 `임시보관` 배지). 필터가 없으면 기존처럼 선택한 폴더의 파일링 사진만 보인다. 검색 상태는 `WorkCamViewModel.filingSearch` 로 두어 상세를 오가도 유지되고, 규칙은 순수 Kotlin `FilingSearchPolicy` 로 분리했다.
+  - **내보내기 파일명에 LOT**: 갤러리 저장(`MediaStore`·레거시)과 다른 앱 공유(`FileProvider`) 모두 LOT 가 있으면 **`LOT_<정제한 LOT>.jpg`**(예: `LOT_499938200010220175.jpg`, `LOT_L007MGZ2HM.jpg`) 이름을 쓴다. 공백·줄바꿈·금지 문자(`/ \ : * ? " < > |`) 등 영문·숫자가 아닌 문자는 제거하고 영문은 대문자, 최대 32자(`PhotoNaming.sanitizeLotForFileName`). LOT 가 없으면 기존 `IMG_<촬영시각>.jpg` 그대로다. 같은 이름이 겹치면 `_2`, `_3` … 접미사를 붙이고(`PhotoNaming.uniqueFileName` — 레거시 갤러리 저장·공유 캐시; MediaStore 는 자체 번호 처리), 공유는 이름이 다를 때만 `cacheDir/workcam_share/` 에 복사해 공유한다(`file_paths.xml` 에 `cache-path workcam_share` 추가). 오래된 공유 복사본은 24시간이 지나면 만료 스캔·다음 공유 때 정리한다.
+  - **검증**: 단위 테스트 21파일 153개(`FilingSearchPolicyTest` 신규, `PhotoNamingTest`·`PhotoSharingTest`·`PhotoRepositoryFilingTest` 확장) 통과, `lintDebug` 0 errors, `assembleDebug` 성공. `versionCode=7`, `versionName=0.2.1`. 권한·Room 스키마(v4)·`productCode` 변경 없음.
 - **0.2.0** (`versionCode 6`) — **콘택트렌즈 LOT 기록 · 제조 회사 구분 · GTIN/EXP · 오프라인 바코드 · 수량 관리**:
   - **LOT 데이터 구조(Room v3→v4 `Migration(3, 4)`)**: `photos` 테이블에 `lot`, `productExpiry`, `gtin`, `company`, `quantity`(기본 1), `lotSource`, `companyReason`, `productName` 컬럼을 `ALTER TABLE` 로 추가한다. 기존 사진·폴더·`productCode` 데이터는 그대로 보존하며 `fallbackToDestructiveMigration` 을 쓰지 않는다.
   - **LOT OCR 추출(`LotParser`, 순수 Kotlin)**: `(10) 499938200010220175`, `LOT 499938200010220175`, `LOT(10): L007MGZ2HM`, `로트 499938200010220175` 표기와 표기 없는 숫자 LOT(`499938200010220175`, `255055017000120929`, `305540700720080657`)·영문+숫자 LOT(`L007MGZ2HM`)를 모두 인식한다. 숫자 14~20자리 허용(기존 OCR 의 '순수 숫자 제외' 규칙을 LOT 에는 적용하지 않음), 공백·줄바꿈 제거, 영문 대문자 통일, 최대 32자, `(1O)`/`[10]`·숫자 속 O/I/L 등 OCR 오인식 보정. LOT 로 읽힌 토큰은 제품 코드 제안에서 제외해 `productCode` 와 섞지 않는다.
@@ -99,20 +104,21 @@
 - **Android 10(API 29)+**: `IS_PENDING` + `RELATIVE_PATH` 사용, 저장소 권한 **불필요**.
 - **Android 8~9(API 26~28)**: `WRITE_EXTERNAL_STORAGE`(`maxSdkVersion="28"`)를 저장 시점에 조건부 요청, `Pictures/WorkCam` 에 쓴 뒤 미디어 스캔.
 - 갤러리 복사가 성공하면 앱 내부 임시본(원본·썸네일·DB 행)은 정리되어 보관함이 7일 임시 사진만 남긴다. **파일링(폴더) 사진**은 만기 없는 영구 보관이므로 갤러리에 복사만 하고 폴더에 그대로 둔다.
+- **파일명**: LOT 가 있으면 `LOT_<정제한 LOT>.jpg`(`PhotoNaming.exportDisplayName`, 예: `LOT_499938200010220175.jpg`), 없으면 기존 `IMG_<촬영시각>.jpg`. 공백·줄바꿈·금지 문자는 제거하고 최대 32자. 같은 이름이 겹치면 레거시 경로는 `_2`, `_3` … 접미사(`PhotoNaming.uniqueFileName`), MediaStore(API 29+)는 자체 번호로 피한다.
 
 ### 5. 다른 앱으로 사진 공유 (`공유`)
 
 - **촬영 직후 빠른 분류 카드 · 보관함 사진 상세 · 보관함 다중 선택** 어디서나 `공유` 버튼 제공. 연속 촬영 직후 카드의 `공유(N장)` 은 이번 촬영 묶음 전체를 한꺼번에 공유한다.
 - `AndroidManifest.xml` 에 `androidx.core.content.FileProvider` 등록:
   - `authorities="${applicationId}.fileprovider"`, `exported="false"`, `grantUriPermissions="true"`
-  - `res/xml/file_paths.xml` 은 `filesDir/workcam/`(`files-path`) **하나만** 노출(썸네일·DB·캐시는 노출하지 않음).
+  - `res/xml/file_paths.xml` 은 `filesDir/workcam/`(`files-path`, 원본) 과 `cacheDir/workcam_share/`(`cache-path`, LOT 이름 공유용 임시 복사본)만 노출(썸네일·DB·그 밖의 캐시는 노출하지 않음).
 - `FileProvider.getUriForFile()` 로 `content://` URI 를 만들어:
   - 1장 → `Intent.ACTION_SEND` (`image/jpeg`), `EXTRA_STREAM = Uri`
   - 여러 장 → `Intent.ACTION_SEND_MULTIPLE` (`image/jpeg`), `EXTRA_STREAM = ArrayList<Uri>`
   - `Intent.FLAG_GRANT_READ_URI_PERMISSION` + `ClipData`(모든 URI) 설정 후 `Intent.createChooser` 실행.
 - **권한 범위 축소**: `queryIntentActivities` + `grantUriPermission` 으로 모든 공유 대상 앱에 미리 권한을 뿌리지 않는다. `ShareIntentFactory` 가 만든 **chooser + `ClipData` + `Intent.FLAG_GRANT_READ_URI_PERMISSION`** 만으로, 시스템 공유 시트에서 사용자가 실제로 고른 앱에만 임시 읽기 권한이 간다.
-- 갤러리에 저장하지 않은 **7일 임시 보관 사진도 카카오톡·메일 등 다른 앱으로 바로 공유**된다. 공유는 파일을 복사하지 않고 URI 읽기 권한만 임시로 주므로, 앱 내부 원본은 예정대로 7일 후 만료·자동 삭제된다.
-- 순수 생성 로직은 `ShareIntentFactory`(`ShareRequest`)로 분리해 단위 테스트(`ShareIntentFactoryTest`)로 검증하고, 존재하는 파일만 고르는 `PhotoSharing.shareableFiles` 는 `PhotoSharingTest` 로 검증한다.
+- 갤러리에 저장하지 않은 **7일 임시 보관 사진도 카카오톡·메일 등 다른 앱으로 바로 공유**된다. 내보내기 이름(LOT 가 있으면 `LOT_<lot>.jpg`)이 내부 파일 이름과 같으면 복사하지 않고 URI 읽기 권한만 임시로 주므로 앱 내부 원본은 예정대로 7일 후 만료·자동 삭제된다. 이름이 다르면 `cacheDir/workcam_share/` 에 그 이름으로 복사해 공유하고, 24시간이 지난 복사본은 만료 스캔·다음 공유 준비 때 정리한다(`PhotoSharing.purgeStaleShareFiles`).
+- 순수 생성 로직은 `ShareIntentFactory`(`ShareRequest`)로 분리해 단위 테스트(`ShareIntentFactoryTest`)로 검증하고, 존재하는 파일만 고르는 `PhotoSharing.shareableFiles`·공유 준비(`prepareShareFiles`·`purgeStaleShareFiles`)는 `PhotoSharingTest` 로 검증한다.
 
 ### 6. 7일 만료 관리 (만료 시각 기준)
 
@@ -151,11 +157,12 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ FolderAutoClassifier.kt            # 순수 Kotlin 폴더 자동 분류(키워드 파싱/검증·매칭·점수 1순위)
 │  ├─ FolderPresets.kt                   # 안경원 실무 예시 프리셋 폴더(안경테·렌즈·봉투·영수증·거래명세서)
 │  ├─ SelectionPolicy.kt                 # 다중 선택 유지(보이는 교집합)·전체 선택/해제
+│  ├─ FilingSearchPolicy.kt              # 파일링 검색 상태·같은 LOT 검색(회사 필터 전체 초기화)·파일링+임시보관 통합 검색
 │  ├─ ProductCodeParser.kt               # 제품 코드 후보 추출·입력 정리·검색 일치
 │  ├─ DeleteAllPolicy.kt                 # 임시보관 전체 삭제 규칙(파일링 제외·확인 문구·건수)
 │  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
-│  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
+│  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기 + 내보내기 LOT 파일명(`LOT_<lot>.jpg`)·정제·중복 `_2` 접미사
 ├─ data/                                 # Room v4
 │  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED/FILED, folderId·productCode·lot·gtin·productExpiry·company·quantity·lotSource·companyReason·productName)
 │  ├─ FilingFolderEntity.kt (folders, keywords)
@@ -169,19 +176,19 @@ app/src/main/java/com/kkabi/workcam/
 ├─ storage/
 │  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
-│  ├─ GalleryExporter.kt                 # MediaStore(29+) / 레거시(26~28) (`GalleryExport` 계약)
+│  ├─ GalleryExporter.kt                 # MediaStore(29+) / 레거시(26~28) (`GalleryExport` 계약, 레거시 중복 이름 `_2`)
 │  └─ ThumbnailLoader.kt                 # 축소 디코딩 + LruCache
 ├─ share/
 │  ├─ ShareIntentFactory.kt              # ACTION_SEND / SEND_MULTIPLE + ClipData + 플래그
-│  └─ PhotoSharing.kt                    # FileProvider content:// URI + Chooser 실행
+│  └─ PhotoSharing.kt                    # FileProvider content:// URI + Chooser 실행·LOT 이름 공유 복사본·오래된 캐시 정리
 ├─ settings/SettingsStore.kt
 ├─ work/                                 # ExpiryCleanupWorker, ExpiryWorkScheduler
 └─ ui/                                   # WorkCamViewModel, WorkCamApp, theme, components, screens
    ├─ components/                        # PhotoImage · ProductCodeUi · LotUi(LOT 카드·회사 선택·LOT 배지) · FolderDialogs(폴더 저장/이동+추천+회사 선택)
    ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow·📁 추천: [폴더명] 원탭·📁 폴더 저장)
    ├─ screens/VaultScreen.kt             # 임시 보관(7일): 공간 탭·배너·필터·다중 선택(폴더로)·선택 정리·전체 삭제
-   ├─ screens/FilingScreen.kt            # 파일링(폴더): 회사 필터 칩(개수)·폴더 관리·LOT/제품 코드 검색·LOT/회사 배지 그리드
-   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드·수정 다이얼로그·제품 코드·자동 분류 추천
+   ├─ screens/FilingScreen.kt            # 파일링(폴더): 회사 필터 칩(개수)·폴더 관리·LOT/제품 코드 검색(파일링+임시보관)·LOT/회사 배지 그리드
+   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드(LOT 복사·같은 LOT 검색)·수정 다이얼로그·제품 코드·자동 분류 추천
    └─ screens/SettingsScreen.kt          # 압축 옵션·만료·파일링·제품 코드 안내·통계
 ```
 

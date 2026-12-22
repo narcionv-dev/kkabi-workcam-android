@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import com.kkabi.workcam.domain.PhotoNaming
 import java.io.File
 
 /** PhotoRepository 가 의존하는 갤러리 내보내기 계약 — 단위 테스트에서는 가짜 구현으로 대체한다. */
@@ -85,8 +86,10 @@ class GalleryExporter(context: Context) : GalleryExport {
         if (!hasPermission()) return null
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ALBUM_NAME)
         if (!dir.exists() && !dir.mkdirs()) return null
-        val target = File(dir, displayName)
-        source.copyTo(target, overwrite = true)
+        // 같은 이름(LOT_... 등)이 이미 있으면 덮어쓰지 않고 `_2`, `_3` … 번호를 붙인다.
+        val targetName = PhotoNaming.uniqueFileName(displayName) { File(dir, it).exists() }
+        val target = File(dir, targetName)
+        source.copyTo(target, overwrite = false)
         MediaScannerConnection.scanFile(appContext, arrayOf(target.absolutePath), arrayOf(MIME_TYPE), null)
         return Uri.fromFile(target)
     }
