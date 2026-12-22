@@ -160,7 +160,17 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
                     folders = folders,
                     folderCounts = folderCounts,
                     onClose = { detailPhotoId = null },
-                    onExport = requestGalleryExport
+                    onExport = requestGalleryExport,
+                    onSearchSameLot = { lot ->
+                        // 같은 LOT 검색 — 검색어를 채우고 회사 필터를 전체로 초기화한 뒤 파일링 공간으로 이동한다.
+                        if (vm.searchSameLot(lot)) {
+                            detailPhotoId = null
+                            vaultSpace = VaultSpace.FILING
+                            tab = MainTab.VAULT
+                        } else {
+                            vm.postMessage("검색할 LOT가 없습니다.")
+                        }
+                    }
                 )
                 tab == MainTab.CAMERA -> CameraScreen(
                     vm = vm,
@@ -183,6 +193,7 @@ fun WorkCamApp(vm: WorkCamViewModel = viewModel()) {
                         vm = vm,
                         folders = folders,
                         filedPhotos = filedPhotos,
+                        tempPhotos = photos,
                         folderCounts = folderCounts,
                         space = vaultSpace,
                         onSpaceChange = { vaultSpace = it },

@@ -6,6 +6,7 @@ import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.data.PhotoRepository
 import com.kkabi.workcam.data.PhotoStatus
 import com.kkabi.workcam.domain.ExpiryPolicy
+import com.kkabi.workcam.domain.PhotoNaming
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -324,5 +325,57 @@ class PhotoRepositoryFilingTest {
         assertTrue(File(root, "IMG_2.jpg").isFile)
         assertFalse(File(root, "IMG_1.jpg").exists())
         assertEquals(listOf(1L), files.deletedPhotos.map { it.id })
+    }
+
+    @Test
+    fun exportToGallery_andSharePhotos_useLotFileNameWhenLotPresent() = runBlocking {
+        val root = tempFolder.newFolder("filing-export-lot")
+        fun lotPhoto(id: Long, lot: String?) = PhotoEntity(
+            id = id,
+            fileName = "IMG_$id.jpg",
+            thumbName = "IMG_$id.thumb.jpg",
+            capturedAt = now,
+            expiresAt = null,
+            status = PhotoStatus.FILED.name,
+            folderId = 1L,
+            lot = lot
+        )
+        val photos = listOf(
+            lotPhoto(1, "499938200010220175"),
+            lotPhoto(2, "L007MGZ2HM"),
+            lotPhoto(3, null)
+        )
+        seedFiles(root, photos)
+        val dao = FakePhotoDao(photos)
+        val folders = FakeFilingFolderDao(listOf(defaultFolder()))
+        val files = FakePhotoFiles(root)
+        val gallery = FakeGalleryExport(success = true)
+        val repository = PhotoRepository(dao, folders, files, gallery, clock = { now })
+
+        val result = repository.exportToGallery(listOf(1L, 2L, 3L))
+
+        assertEquals(3, result.exported)
+        assertEquals(
+            listOf(
+                "LOT_499938200010220175.jpg",
+                "LOT_L007MGZ2HM.jpg",
+                PhotoNaming.photoFileName(now)
+            ),
+            gallery.exportedNames
+        )
+
+        val sharePhotos = repository.getSharePhotos(listOf(1L, 2L, 3L))
+        assertEquals(
+            listOf(
+                "LOT_499938200010220175.jpg",
+                "LOT_L007MGZ2HM.jpg",
+                PhotoNaming.photoFileName(now)
+            ),
+            sharePhotos.map { it.displayName }
+        )
+        assertEquals(
+            listOf(File(root, "IMG_1.jpg"), File(root, "IMG_2.jpg"), File(root, "IMG_3.jpg")),
+            sharePhotos.map { it.file }
+        )
     }
 }

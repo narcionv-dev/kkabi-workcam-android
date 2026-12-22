@@ -1,6 +1,6 @@
 # kkabi-workcam-android MAP — 1장 구조 지도
 
-업무용 사진촬영 앱(앱 내부 임시 보관함 → 7일 뒤 자동 삭제, 중요한 사진은 갤러리 저장·공유·**만기 없는 파일링(폴더) 공간**에 영구 보관, 제품 코드 기록·검색, **온디바이스 한국어 OCR 기반 폴더 자동 분류 추천**, **콘택트렌즈 LOT·GTIN·EXP·제조 회사 추천·회사/LOT 검색·같은 GTIN+LOT 수량 합치기·오프라인 번들 바코드 인식**).
+업무용 사진촬영 앱(앱 내부 임시 보관함 → 7일 뒤 자동 삭제, 중요한 사진은 갤러리 저장·공유·**만기 없는 파일링(폴더) 공간**에 영구 보관, 제품 코드 기록·검색, **온디바이스 한국어 OCR 기반 폴더 자동 분류 추천**, **콘택트렌즈 LOT·GTIN·EXP·제조 회사 추천·회사/LOT 검색·같은 GTIN+LOT 수량 합치기·오프라인 번들 바코드 인식·LOT 복사/같은 LOT 검색·내보내기 LOT 파일명**).
 Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1 · Room 2.6.1(v4) · WorkManager 2.9.1 · ML Kit text-recognition-korean 16.0.1(한글+라틴 온디바이스 OCR) · ML Kit barcode-scanning 17.3.0(오프라인 번들 DataMatrix·EAN-13·UPC-A·Code128).
 역할: `[까바]`(@narcion-spec) 구현 PR · `[까비]`(@narcionv-dev) 검수·병합·서명 CI·APK 전달(README 참고).
 
@@ -17,6 +17,8 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ SelectionPolicy.kt                   다중 선택 유지(보이는 목록 교집합)·전체 선택/해제·보이는 선택만 동작
 │  ├─ ProductCodeParser.kt                 제품 코드 후보 추출 정규식(RB5154·TF5401-F·GG0061O·49□21-145)·입력 정리·검색 일치
 │  ├─ LotParser.kt                         LOT 추출((10)·LOT·LOT(10)·로트·숫자 14~20자리·영문+숫자)·줄바꿈/공백 제거·OCR 오인식 보정·부분 검색
+│  ├─ FilingSearchPolicy.kt                파일링 검색 상태(검색어+회사 필터)·searchSameLot(회사 필터 전체 초기화)·visiblePhotos(검색/회사 필터 시 파일링+임시보관 통합 검색)
+│  ├─ PhotoNaming.kt                       파일명·날짜·용량 표기 + exportDisplayName(LOT 있으면 `LOT_<lot>.jpg`)·sanitizeLotForFileName·uniqueFileName(`_2` 접미사)
 │  ├─ GtinParser.kt / Gs1Parser.kt         GTIN-14 체크디짓·EAN-13/UPC-A 정규화, GS1 (01)/(17)/(10)·EXP yyyy-MM-dd
 │  ├─ CompanyClassifier.kt                 회사 추천(GTIN 전체 정확 일치 → OCR 브랜드 → 미확인), GtinCatalog, 지원 7개 회사 enum
 │  ├─ LabelRecognizer.kt                   OCR+바코드 통합(바코드 LOT 우선)·제품 코드/LOT 분리
@@ -35,25 +37,25 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ BarcodeReader.kt / MlKitBarcodeReader.kt  ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128)·GS1 해석·BarcodeScanner/Bitmap 해제
 │  └─ TaskExtensions.kt                    Task.await()
 ├─ storage/                                PhotoStore(원본·썸네일·raw 캐시) · ImageCompressor(EXIF 보정)
-│                                          GalleryExporter(MediaStore 29+/레거시 26~28, export(): Boolean) · ThumbnailLoader(LruCache 12MB)
-├─ share/                                  ShareIntentFactory(ACTION_SEND/SEND_MULTIPLE+ClipData) · PhotoSharing(FileProvider)
+│                                          GalleryExporter(MediaStore 29+/레거시 26~28, export(): Boolean; 레거시 중복 이름은 `_2` 접미사) · ThumbnailLoader(LruCache 12MB)
+├─ share/                                  ShareIntentFactory(ACTION_SEND/SEND_MULTIPLE+ClipData) · PhotoSharing(FileProvider; LOT 내보내기 이름이면 cacheDir/workcam_share 복사·오래된 캐시 24h 정리)
 ├─ settings/SettingsStore.kt · work/       ExpiryCleanupWorker · ExpiryWorkScheduler
 └─ ui/                                     WorkCamViewModel · WorkCamApp(MainTab CAMERA/VAULT/SETTINGS)
-   ├─ components/                          PhotoImage · ProductCodeUi · LotUi(LotSummaryCard·CompanySelectorRow·CompanyBadge·LotBadge·LotEditDialog)
+   ├─ components/                          PhotoImage · ProductCodeUi · LotUi(LotSummaryCard·LOT 복사/같은 LOT 검색 버튼·CompanySelectorRow·CompanyBadge·LotBadge·LotEditDialog)
    │                                       FolderDialogs(폴더 저장/이동+제품코드+회사 선택+📁 추천 행 · 폴더 이름+키워드 다이얼로그)
    ├─ screens/CameraScreen.kt              실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow 썸네일 스트립·📁 추천: [폴더명] 원탭 저장·공유·폴더 저장)
    ├─ screens/VaultScreen.kt               임시 보관(7일): VaultSpaceTabs·배너·필터·다중 선택(공유/갤러리/폴더로/연장/삭제)·필터/탭 변경 시 보이는 선택만 유지
-   ├─ screens/FilingScreen.kt              파일링(폴더): 회사 필터 칩(회사별 개수)·폴더 칩·추가/수정(키워드)·삭제·LOT/회사/제품코드 배지 그리드·LOT/제품 코드 검색·회사+LOT 동시 검색·다중 선택
-   ├─ screens/PhotoDetailScreen.kt         공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드(회사 추천/직접선택·제품·GTIN·LOT·EXP·수량·✓바코드로읽음)+수정 다이얼로그 + 제품 코드 + 📁 자동 분류 추천
+   ├─ screens/FilingScreen.kt              파일링(폴더): 회사 필터 칩(회사별 개수)·폴더 칩·추가/수정(키워드)·삭제·LOT/회사/제품코드 배지 그리드·LOT/제품 코드 검색(파일링+임시보관 통합, 임시보관 배지)·회사+LOT 동시 검색·다중 선택 — 검색 상태는 vm.filingSearch
+   ├─ screens/PhotoDetailScreen.kt         공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드(회사 추천/직접선택·제품·GTIN·LOT·EXP·수량·✓바코드로읽음·LOT 복사·같은 LOT 검색)+수정 다이얼로그 + 제품 코드 + 📁 자동 분류 추천
    └─ screens/SettingsScreen.kt            압축 옵션·만료 안내·파일링/제품코드/LOT·제조사/자동 분류 안내·통계
-app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 20파일(138개): Expiry·FilingPolicy·ProductCodeParser·DeleteAll·CaptureSession·
-                                            RepositoryDeleteAll·RepositoryFiling·FolderKeywords·FolderAutoClassifier·SelectionPolicy·
+app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 21파일(153개): Expiry·FilingPolicy·ProductCodeParser·DeleteAll·CaptureSession·
+                                            RepositoryDeleteAll·RepositoryFiling·FolderKeywords·FolderAutoClassifier·SelectionPolicy·FilingSearchPolicy·
                                             LotParser·GtinParser·CompanyClassifier·LabelRecognizer·PlaceQuantity·
                                             WorkCamDatabaseMigration(sqlite-jdbc로 v2→v3·v3→v4·v1→v4 SQLite 검증)·Compression·Naming·ShareIntent·PhotoSharing (+공용 TestDoubles.kt)
 ```
 
 ## 주요 심볼 위치 (대략 줄)
-- `ui/WorkCamViewModel.kt` — `photos`·`filedPhotos`·`folders` · `sessionCaptured` · `ocrSuggestions/ocrLoading/ocrFolderSuggestion` · `sessionSuggestion/sessionSuggestionLoading/sessionSuggestedCode` · `photoSuggestion/photoSuggestionLoading/photoSuggestedCode` · `runExpiryScan` · `onCaptureSaved` · `deleteAllPhotos` · `exportToGallery` · `sharePhotos` · `filePhotos` · `createFolderAndFile`(키워드 포함) · `updateProductCode` · `loadCodeSuggestions`/`clearCodeSuggestions` · `loadPhotoSuggestion`/`clearPhotoSuggestion` · `fileSessionToSuggested` · `addFolder/updateFolder/renameFolder/deleteFolder`
+- `ui/WorkCamViewModel.kt` — `photos`·`filedPhotos`·`folders` · `filingSearch`/`setFilingSearchQuery`/`setFilingCompanyFilter`/`searchSameLot` · `sessionCaptured` · `ocrSuggestions/ocrLoading/ocrFolderSuggestion` · `sessionSuggestion/sessionSuggestionLoading/sessionSuggestedCode` · `photoSuggestion/photoSuggestionLoading/photoSuggestedCode` · `runExpiryScan` · `onCaptureSaved` · `deleteAllPhotos` · `exportToGallery` · `sharePhotos` · `filePhotos` · `createFolderAndFile`(키워드 포함) · `updateProductCode` · `loadCodeSuggestions`/`clearCodeSuggestions` · `loadPhotoSuggestion`/`clearPhotoSuggestion` · `fileSessionToSuggested` · `addFolder/updateFolder/renameFolder/deleteFolder`
 - `data/PhotoRepository.kt`(350) — `ensureDefaultFolder` · `registerCaptured` · `scanAndPurgeExpired` · `deleteAllPhotos` · `exportToGallery` · `filePhotos` · `updateProductCode` · `addFolder(name, keywords)` · `renameFolder(id, name, keywords)` · `deleteFolder`
 - `domain/ExpiryPolicy.kt`(79) — `expiresAtForFiling` · `isFiled` · `isPermanent` · `isExpirySubject` · `isPurgeDue`(null 만료 시각 false) · `dayLabel`(null → "영구")
 - `domain/FilingPolicy.kt` — `DEFAULT_FOLDER_NAME="기본 폴더"` · `normalizeName` · `validateName` · `canDeleteFolder` · 삭제/저장/자동 분류 문구(`autoSuggestLabel`="📁 추천: [폴더명]") · `movePickerTitle`
@@ -66,7 +68,10 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 20파일(138개
 - `domain/CompanyClassifier.kt` — `ContactLensCompany`(7종)·`GtinCatalog`(전체 GTIN 정확 일치 2건)·`classify`(GTIN→브랜드→미확인)·`isRecommended`(manual 제외)
 - `domain/LabelRecognizer.kt` — `recognize`(바코드 LOT 우선)·`fromBarcode`·`productCodeCandidates`(LOT 토큰 제외)
 - `data/PhotoRepository.kt` — `applyRecognition` / `saveLotRecord`(같은 GTIN+LOT 수량 +1·`lotRecordMutex`)·`filePhotosDetailed`(파일링 중복 합치기)·`updateCompany` / `updateLotRecord`·`getPhotosWithFiles`
-- `ui/components/LotUi.kt` — `LotSummaryCard` · `CompanySelectorRow` · `CompanyBadge` · `LotBadge` · `LotEditDialog`
+- `ui/components/LotUi.kt` — `LotSummaryCard`(LOT 복사·같은 LOT 검색 버튼) · `CompanySelectorRow` · `CompanyBadge` · `LotBadge` · `LotEditDialog`
+- `domain/PhotoNaming.kt` — `exportDisplayName(epochMs, lot)`(LOT 있으면 `LOT_<정제한 LOT>.jpg`, 없으면 `IMG_…`) · `sanitizeLotForFileName` · `uniqueFileName`
+- `share/PhotoSharing.kt` — `ShareItem` · `shareDirectory`(cacheDir/workcam_share) · `prepareShareFiles` · `purgeStaleShareFiles`(24h) · `shareItems`(LOT 이름으로 공유)
+- `domain/FilingSearchPolicy.kt` — `State` · `searchSameLot` · `matches` · `visiblePhotos`(검색/회사 필터 시 파일링+임시보관 통합)
 - `ocr/MlKitBarcodeReader.kt` — `BarcodeScanning.getClient`(DataMatrix·EAN-13·UPC-A·Code128)·`NonCancellable` 대기·`scanner.close()`/`bitmap.recycle()`
 - `domain/DeleteAllPolicy.kt`(41) — `targetStatuses`(PENDING/TEMP/EXPIRED) · `targetIds`(folderId==null 만) · `confirmMessage`
 - `domain/CaptureSessionPolicy.kt`(39) — `add` L14 · `remove` L18 · `retainExisting` L22 · `shareIds` L26 · `batchLabel` L30 · `clear` L34 · `shareLabel` L37
@@ -77,7 +82,7 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 20파일(138개
 - `data/WorkCamDatabase.kt` — `MIGRATION_1_2`(v1→v2) · `MIGRATION_2_3`(v2→v3: `folders` keywords 재생성·프리셋 시드) · `FRESH_SEED_CALLBACK`(새 DB 기본 폴더+프리셋 시드) · `seedPresetFolders`
 
 ## 버전 · 서명
-- 버전 단일 기준: 루트 `version.properties` (`versionCode=6`, `versionName=0.2.0`) — `app/build.gradle.kts`가 읽음
+- 버전 단일 기준: 루트 `version.properties` (`versionCode=7`, `versionName=0.2.1`) — `app/build.gradle.kts`가 읽음
 - 서명: Gradle 프로퍼티/환경변수(`WORKCAM_KEYSTORE_*`) > `keystore.properties`(gitignore, 예시 `keystore.properties.example`) · 없으면 debug 서명 폴백
 - CI 고정 키: 시크릿 `ANDROID_SIGNING_BUNDLE_BASE64`(keystore+`signing.properties` tar.gz→base64) · 지문 검증값은 `.github/workflows/build-apk.yml`의 `EXPECTED_SIGNING_SHA256`
 
@@ -89,6 +94,7 @@ app/src/test/java/com/kkabi/workcam/        JVM 단위 테스트 20파일(138개
 
 ## 주의
 - 권한은 `CAMERA`(+API≤28 한정 `WRITE_EXTERNAL_STORAGE`)뿐 — 인터넷·연락처·위치·알림 추가 금지. ML Kit 한국어 OCR(`com.google.mlkit:text-recognition-korean:16.0.1`, 한글+라틴 내장 모델)이 합쳐 넣는 `INTERNET` 은 매니페스트 `tools:node="remove"` 로 제거(오프라인 동작). 기존 라틴 단독 `text-recognition` 은 에셋 중복 충돌을 피해 한국어 패키지로 대체. `lintDebug` 통과 유지.
+- 내보내기(갤러리 저장·공유) 파일명은 `PhotoNaming.exportDisplayName(촬영시각, lot)` 하나로 통일한다 — LOT 가 있으면 `LOT_<lot>.jpg`, 없으면 `IMG_<촬영시각>.jpg`. 공유는 이름이 다를 때만 `cacheDir/workcam_share/` 로 복사해 FileProvider `workcam_share` 경로로 노출하며 24시간 지난 복사본은 만료 스캔(`runExpiryScan`)과 다음 공유 준비 때 정리한다.
 - OCR 은 `TextRecognizer`·`Bitmap` 을 예외/취소와 무관하게 해제(`CancellationException` 시 `NonCancellable` 로 ML Kit 작업 완료를 기다린 뒤 `close()`/`recycle()`). OCR 은 제안용이라 실패해도 빈 결과만 돌려주고 수동 저장은 그대로 동작.
 - 파일링 사진(`folderId != null`, `expiresAt == null`, `status=FILED`)은 만료 스캔·자동 삭제·임시보관 전체 삭제 대상이 **절대 아니다** — SQL(folderId IS NULL) + `ExpiryPolicy.isExpirySubject` 이중 가드, 단위 테스트로 검증.
 - Room 스키마 변경 시 destructive migration 금지 — 파일링 사진은 만기 없는 영구 보관이므로 반드시 안전한 Migration 추가. 현재 v4(`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`)이며 `WorkCamDatabaseMigrationTest` 가 sqlite-jdbc 로 실제 SQLite 에서 데이터 보존·컬럼 타입·기본값·프리셋 시드를 검증한다.

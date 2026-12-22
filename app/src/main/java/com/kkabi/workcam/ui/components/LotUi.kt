@@ -3,18 +3,24 @@ package com.kkabi.workcam.ui.components
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -28,10 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkabi.workcam.R
 import com.kkabi.workcam.data.PhotoEntity
 import com.kkabi.workcam.domain.CompanyClassifier
 import com.kkabi.workcam.domain.ContactLensCompany
@@ -114,11 +122,14 @@ fun LotBadge(
 /**
  * 사진 상세의 LOT 기록 카드 — 회사·제품·GTIN·LOT·EXP·수량을 일반 OCR 정보보다 크게 강조한다.
  * 바코드로 읽은 LOT 에는 `✓ 바코드로 읽음`, 자동 판정 회사에는 `추천` 배지를 붙인다.
+ * LOT 가 있으면 바로 아래에 `LOT 복사` 와 `같은 LOT 검색` 버튼을 보여 주고, LOT 가 없으면 숨긴다.
  */
 @Composable
 fun LotSummaryCard(
     photo: PhotoEntity,
     onEdit: () -> Unit,
+    onCopyLot: () -> Unit,
+    onSearchSameLot: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val company = photo.lotCompany
@@ -240,6 +251,41 @@ fun LotSummaryCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            val lotValue = photo.lot
+            if (!lotValue.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onCopyLot,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("LOT 복사")
+                    }
+                    FilledTonalButton(
+                        onClick = onSearchSameLot,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("같은 LOT 검색")
+                    }
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
