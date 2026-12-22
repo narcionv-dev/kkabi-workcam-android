@@ -55,6 +55,48 @@ interface PhotoDao {
     @Query("UPDATE photos SET productCode = :productCode WHERE id = :id")
     suspend fun updateProductCode(id: Long, productCode: String?)
 
+    /** 같은 GTIN + 같은 LOT 의 기존 기록 1건(파일링된 사진 우선, 없으면 id 순). */
+    @Query(
+        "SELECT * FROM photos WHERE gtin IS NOT NULL AND lot IS NOT NULL " +
+            "AND gtin = :gtin AND lot = :lot " +
+            "ORDER BY CASE WHEN folderId IS NOT NULL THEN 0 ELSE 1 END, id ASC LIMIT 1"
+    )
+    suspend fun findByGtinAndLot(gtin: String, lot: String): PhotoEntity?
+
+    /** 이미 파일링(폴더 저장)된 것 중 같은 GTIN + 같은 LOT 인 기록. */
+    @Query(
+        "SELECT * FROM photos WHERE folderId IS NOT NULL AND gtin IS NOT NULL AND lot IS NOT NULL " +
+            "AND gtin = :gtin AND lot = :lot ORDER BY id ASC LIMIT 1"
+    )
+    suspend fun findFiledByGtinAndLot(gtin: String, lot: String): PhotoEntity?
+
+    @Query("UPDATE photos SET quantity = quantity + 1 WHERE id = :id")
+    suspend fun incrementQuantity(id: Long)
+
+    @Query("UPDATE photos SET quantity = :quantity WHERE id = :id")
+    suspend fun updateQuantity(id: Long, quantity: Int)
+
+    /** LOT·GTIN·EXP·회사·제품명 등 콘택트렌즈 라벨 인식 결과를 한 번에 저장한다. */
+    @Query(
+        "UPDATE photos SET lot = :lot, productExpiry = :productExpiry, gtin = :gtin, " +
+            "company = :company, lotSource = :lotSource, companyReason = :companyReason, " +
+            "productName = :productName WHERE id = :id"
+    )
+    suspend fun updateLotFields(
+        id: Long,
+        lot: String?,
+        productExpiry: String?,
+        gtin: String?,
+        company: String?,
+        lotSource: String?,
+        companyReason: String?,
+        productName: String?
+    )
+
+    /** 회사만 직접 선택/수정할 때 저장한다. */
+    @Query("UPDATE photos SET company = :company, companyReason = :companyReason WHERE id = :id")
+    suspend fun updateCompany(id: Long, company: String?, companyReason: String?)
+
     @Query("DELETE FROM photos WHERE id = :id")
     suspend fun deleteById(id: Long)
 

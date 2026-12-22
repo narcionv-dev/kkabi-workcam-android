@@ -1,11 +1,17 @@
 package com.kkabi.workcam.data
 
+import com.kkabi.workcam.domain.CompanyClassifier
 import com.kkabi.workcam.domain.CompressionOption
+import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.ExpiryPolicy
 import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.FolderAutoClassifier
+import com.kkabi.workcam.domain.GtinParser
+import com.kkabi.workcam.domain.LabelRecognizer
+import com.kkabi.workcam.domain.LotParser
 import com.kkabi.workcam.domain.PhotoNaming
 import com.kkabi.workcam.domain.ProductCodeParser
+import com.kkabi.workcam.domain.RecognizedLabel
 import com.kkabi.workcam.storage.GalleryExport
 import com.kkabi.workcam.storage.PhotoFiles
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +44,19 @@ data class FolderDeleteResult(
     val message: String
 )
 
+/** 파일링 결과 — 변경(저장·이동) 수와 같은 GTIN+LOT 중복으로 수량이 합쳐진 수. */
+data class FilePhotosOutcome(
+    val changed: Int,
+    val merged: Int = 0
+)
+
+/** LOT 기록 저장 결과. 같은 GTIN+LOT 이 이미 있으면 새 행을 만들지 않고 수량을 +1 한다. */
+sealed interface LotRecordResult {
+    data class Saved(val photo: PhotoEntity) : LotRecordResult
+    data class Merged(val keptPhoto: PhotoEntity, val mergedPhotoId: Long) : LotRecordResult
+    data class NotFound(val photoId: Long) : LotRecordResult
+}
+
 class PhotoRepository(
     private val dao: PhotoDao,
     private val folderDao: FilingFolderDao,
@@ -47,6 +66,9 @@ class PhotoRepository(
 ) {
 
     private val folderInitMutex = Mutex()
+
+    /** 같은 GTIN+LOT 수량 합치기(LOT 기록 저장·파일링)를 한 번에 하나씩 처리해 double-count 를 막는다. */
+    private val lotRecordMutex = Mutex()
 
     /** 7일 임시 보관함 사진(folderId == null)만. */
     fun observeTempPhotos(): Flow<List<PhotoEntity>> = dao.observeTemp()
@@ -254,27 +276,206 @@ class PhotoRepository(
         ids: List<Long>,
         folderId: Long,
         productCode: String? = null
-    ): Int = withContext(Dispatchers.IO) {
-        if (ids.isEmpty()) return@withContext 0
-        val folder = folderDao.findById(folderId) ?: return@withContext 0
+    ): Int = filePhotosDetailed(ids, folderId, productCode).changed
+
+    /**
+     * 파일링(폴더 저장) + 같은 GTIN+LOT 중복 수량 합치기.
+     *
+     * 아직 파일링되지 않은 사진이 이미 파일링된 기록과 GTIN·LOT 가 모두 같으면,
+     * 새 기록을 만들지 않고 기존 기록의 `quantity` 를 +1 한 뒤 들어온 사진(원본·썸네일·행)을 정리한다.
+     * LOT 가 하나라도 다르거나(null 포함) GTIN 이 없으면 절대 합치지 않고 별도 기록으로 저장한다.
+     */
+    suspend fun filePhotosDetailed(
+        ids: List<Long>,
+        folderId: Long,
+        productCode: String? = null
+    ): FilePhotosOutcome = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext FilePhotosOutcome(0)
+        val folder = folderDao.findById(folderId) ?: return@withContext FilePhotosOutcome(0)
         val normalizedCode = ProductCodeParser.sanitizeInput(productCode)
-        var changed = 0
-        for (photo in dao.findByIds(ids)) {
-            if (photo.folderId == folder.id && (normalizedCode == null || normalizedCode == photo.productCode)) {
-                continue
-            }
-            dao.update(
-                photo.copy(
-                    folderId = folder.id,
-                    status = PhotoStatus.FILED.name,
-                    expiresAt = ExpiryPolicy.expiresAtForFiling(),
-                    expiredAt = null,
-                    productCode = normalizedCode ?: photo.productCode
+        lotRecordMutex.withLock {
+            var changed = 0
+            var merged = 0
+            for (photo in dao.findByIds(ids)) {
+                val duplicate = if (photo.folderId == null && photo.gtin != null && photo.lot != null) {
+                    dao.findFiledByGtinAndLot(photo.gtin, photo.lot)
+                } else {
+                    null
+                }
+                if (duplicate != null && duplicate.id != photo.id) {
+                    dao.incrementQuantity(duplicate.id)
+                    photoStore.deleteFiles(photo)
+                    dao.deleteById(photo.id)
+                    merged++
+                    changed++
+                    continue
+                }
+                if (photo.folderId == folder.id && (normalizedCode == null || normalizedCode == photo.productCode)) {
+                    continue
+                }
+                dao.update(
+                    photo.copy(
+                        folderId = folder.id,
+                        status = PhotoStatus.FILED.name,
+                        expiresAt = ExpiryPolicy.expiresAtForFiling(),
+                        expiredAt = null,
+                        productCode = normalizedCode ?: photo.productCode
+                    )
                 )
-            )
+                changed++
+            }
+            FilePhotosOutcome(changed = changed, merged = merged)
+        }
+    }
+
+    /**
+     * 사진에서 읽어 낸 LOT·GTIN·EXP·회사 추천을 저장한다.
+     * - 기본([mergeDuplicate] = false)은 사진 행에 인식 결과만 기록한다(미리보기·자동 OCR 경로).
+     * - [mergeDuplicate] = true([saveLotRecord])이면 같은 GTIN+LOT 기존 기록을 찾아,
+     *   새 행을 만들지 않고 기존 기록의 수량을 +1 한 뒤 이 사진 행·파일을 정리한다.
+     * - 사용자가 직접 고친 회사(`companyReason=manual`)·LOT(`lotSource=manual`)는 덮어쓰지 않는다.
+     */
+    suspend fun applyRecognition(
+        photoId: Long,
+        label: RecognizedLabel,
+        mergeDuplicate: Boolean = false
+    ): LotRecordResult = withContext(Dispatchers.IO) {
+        lotRecordMutex.withLock {
+            applyRecognitionLocked(photoId, label, mergeDuplicate)
+        }
+    }
+
+    /** 회사 선택·수정 등으로 LOT 기록을 저장할 때 같은 GTIN+LOT 이면 수량을 합친다. */
+    suspend fun saveLotRecord(photoId: Long, label: RecognizedLabel): LotRecordResult = withContext(Dispatchers.IO) {
+        lotRecordMutex.withLock {
+            applyRecognitionLocked(photoId, label, mergeDuplicate = true)
+        }
+    }
+
+    private suspend fun applyRecognitionLocked(
+        photoId: Long,
+        label: RecognizedLabel,
+        mergeDuplicate: Boolean
+    ): LotRecordResult {
+        val photo = dao.findById(photoId) ?: return LotRecordResult.NotFound(photoId)
+        val manualCompany = photo.companyReason == CompanyClassifier.REASON_MANUAL
+        val manualLot = photo.lotSource == LabelRecognizer.SOURCE_MANUAL
+
+        val newLot = if (manualLot) photo.lot else label.lot ?: photo.lot
+        val newLotSource = if (manualLot) photo.lotSource else label.lotSource ?: photo.lotSource
+        val newGtin = if (manualLot) photo.gtin else label.gtin ?: photo.gtin
+        val newExpiry = if (manualLot) photo.productExpiry else label.productExpiry ?: photo.productExpiry
+
+        val recognizedCompany = label.company?.takeIf { it != ContactLensCompany.UNKNOWN.storageValue }
+        val newCompany = when {
+            manualCompany -> photo.company
+            recognizedCompany != null -> recognizedCompany
+            photo.company != null -> photo.company
+            else -> label.company ?: ContactLensCompany.UNKNOWN.storageValue
+        }
+        val newCompanyReason = when {
+            manualCompany -> photo.companyReason
+            recognizedCompany != null -> label.companyReason ?: photo.companyReason
+            photo.company != null -> photo.companyReason
+            else -> label.companyReason ?: CompanyClassifier.REASON_NONE
+        }
+        val newProductName = when {
+            manualCompany -> photo.productName
+            recognizedCompany != null -> label.productName ?: photo.productName
+            else -> photo.productName ?: label.productName
+        }
+
+        if (mergeDuplicate && newGtin != null && newLot != null) {
+            val sameIdentity = photo.gtin == newGtin && photo.lot == newLot
+            if (!sameIdentity) {
+                val existing = dao.findByGtinAndLot(newGtin, newLot)
+                if (existing != null && existing.id != photoId) {
+                    dao.incrementQuantity(existing.id)
+                    photoStore.deleteFiles(photo)
+                    dao.deleteById(photoId)
+                    return LotRecordResult.Merged(
+                        keptPhoto = existing.copy(quantity = existing.quantity + 1),
+                        mergedPhotoId = photoId
+                    )
+                }
+            }
+        }
+
+        val updated = photo.copy(
+            lot = newLot,
+            productExpiry = newExpiry,
+            gtin = newGtin,
+            company = newCompany,
+            lotSource = newLotSource,
+            companyReason = newCompanyReason,
+            productName = newProductName
+        )
+        if (updated != photo) dao.update(updated)
+        return LotRecordResult.Saved(updated)
+    }
+
+    /** 회사를 사용자가 직접 선택·수정한다(저장 근거 = manual). 지원 회사가 아니면 null. */
+    suspend fun updateCompany(photoId: Long, rawCompany: String?): PhotoEntity? = withContext(Dispatchers.IO) {
+        val photo = dao.findById(photoId) ?: return@withContext null
+        val company = ContactLensCompany.fromStorage(rawCompany) ?: return@withContext null
+        dao.updateCompany(photoId, company.storageValue, CompanyClassifier.REASON_MANUAL)
+        photo.copy(company = company.storageValue, companyReason = CompanyClassifier.REASON_MANUAL)
+    }
+
+    /** 여러 장의 회사를 한꺼번에 직접 선택한다(다이얼로그 저장용). */
+    suspend fun updateCompany(photoIds: List<Long>, rawCompany: String?): Int = withContext(Dispatchers.IO) {
+        val company = ContactLensCompany.fromStorage(rawCompany) ?: return@withContext 0
+        var changed = 0
+        for (photo in dao.findByIds(photoIds)) {
+            dao.updateCompany(photo.id, company.storageValue, CompanyClassifier.REASON_MANUAL)
             changed++
         }
         changed
+    }
+
+    /** 사용자가 사진 상세에서 LOT 기록(LOT·GTIN·EXP·회사)을 직접 고친다. */
+    suspend fun updateLotRecord(
+        photoId: Long,
+        rawLot: String?,
+        rawGtin: String?,
+        rawExpiry: String?,
+        rawCompany: String?
+    ): PhotoEntity? = withContext(Dispatchers.IO) {
+        val photo = dao.findById(photoId) ?: return@withContext null
+        val lot = LotParser.sanitizeInput(rawLot)
+        val gtin = rawGtin?.trim()?.takeIf { it.isNotEmpty() }?.let { GtinParser.normalize(it) }
+        val expiry = rawExpiry?.trim()?.takeIf { it.isNotEmpty() }
+        val company = ContactLensCompany.fromStorage(rawCompany)
+        val companyValue = company?.storageValue ?: photo.company
+        val companyReason = if (company != null) CompanyClassifier.REASON_MANUAL else photo.companyReason
+        val lotSource = if (lot != null) LabelRecognizer.SOURCE_MANUAL else null
+        dao.updateLotFields(
+            id = photoId,
+            lot = lot,
+            productExpiry = expiry,
+            gtin = gtin,
+            company = companyValue,
+            lotSource = lotSource,
+            companyReason = companyReason,
+            productName = photo.productName
+        )
+        photo.copy(
+            lot = lot,
+            productExpiry = expiry,
+            gtin = gtin,
+            company = companyValue,
+            companyReason = companyReason,
+            lotSource = lotSource
+        )
+    }
+
+    /** 사진 한 장을 최신 상태로 다시 읽는다. */
+    suspend fun findPhoto(photoId: Long): PhotoEntity? = withContext(Dispatchers.IO) { dao.findById(photoId) }
+
+    /** 사진 ID 순서를 지켜 (사진, 파일) 목록을 돌려준다(OCR·바코드 인식용). */
+    suspend fun getPhotosWithFiles(ids: List<Long>): List<Pair<PhotoEntity, File>> = withContext(Dispatchers.IO) {
+        val byId = dao.findByIds(ids).associateBy { it.id }
+        ids.mapNotNull { id -> byId[id]?.let { photo -> photo to photoStore.photoFile(photo) } }
     }
 
     /**

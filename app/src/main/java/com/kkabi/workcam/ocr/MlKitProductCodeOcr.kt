@@ -6,7 +6,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
-import com.kkabi.workcam.domain.ProductCodeParser
+import com.kkabi.workcam.domain.LabelRecognizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -44,7 +44,8 @@ class MlKitProductCodeOcr : ProductCodeOcr {
                 }
                 val rawText = result.text.orEmpty()
                 val codes = if (codeLimit > 0) {
-                    ProductCodeParser.extractCandidates(rawText, codeLimit)
+                    // LOT 로 읽히는 토큰(L007MGZ2HM 등)은 제품 코드 제안에서 제외한다.
+                    LabelRecognizer.productCodeCandidates(rawText, codeLimit)
                 } else {
                     emptyList()
                 }

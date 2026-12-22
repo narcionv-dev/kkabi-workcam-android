@@ -3,8 +3,8 @@
 업무 촬영으로 기본 갤러리가 지저분해지는 것을 막는 **앱 내부 임시 보관함 중심 카메라** Android 앱 (Kotlin + Jetpack Compose + Material 3).
 
 - **안건 (노션)**: [업무용 사진촬영어플](https://app.notion.com/p/43b000b883c88030a481efe740cafed9)
-- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색
-- **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1(v3) · WorkManager 2.9.1 · ML Kit `text-recognition-korean` 16.0.1(온디바이스 한글+라틴 OCR)
+- **핵심**: 촬영 즉시 앱 내부 저장 → 7일 뒤 자동 삭제 → 중요한 사진만 갤러리 저장·다른 앱 공유·**만기 없는 파일링(폴더)에 영구 보관** + 제품 코드(품번·모델코드) 기록·검색 + **콘택트렌즈 LOT·GTIN·EXP·제조 회사 구분·회사/LOT 동시 검색·같은 GTIN+LOT 수량 합산**
+- **기술**: Kotlin 2.0.21 · Jetpack Compose · Material 3 · minSdk 26 / targetSdk 35 · CameraX 1.4.1(`ImageCapture`) · Room 2.6.1(v4) · WorkManager 2.9.1 · ML Kit `text-recognition-korean` 16.0.1(온디바이스 한글+라틴 OCR) · ML Kit `barcode-scanning` 17.3.0(오프라인 번들 바코드 모델)
 
 ## 역할 분담
 
@@ -18,6 +18,16 @@
 
 ## 변경 이력
 
+- **0.2.0** (`versionCode 6`) — **콘택트렌즈 LOT 기록 · 제조 회사 구분 · GTIN/EXP · 오프라인 바코드 · 수량 관리**:
+  - **LOT 데이터 구조(Room v3→v4 `Migration(3, 4)`)**: `photos` 테이블에 `lot`, `productExpiry`, `gtin`, `company`, `quantity`(기본 1), `lotSource`, `companyReason`, `productName` 컬럼을 `ALTER TABLE` 로 추가한다. 기존 사진·폴더·`productCode` 데이터는 그대로 보존하며 `fallbackToDestructiveMigration` 을 쓰지 않는다.
+  - **LOT OCR 추출(`LotParser`, 순수 Kotlin)**: `(10) 499938200010220175`, `LOT 499938200010220175`, `LOT(10): L007MGZ2HM`, `로트 499938200010220175` 표기와 표기 없는 숫자 LOT(`499938200010220175`, `255055017000120929`, `305540700720080657`)·영문+숫자 LOT(`L007MGZ2HM`)를 모두 인식한다. 숫자 14~20자리 허용(기존 OCR 의 '순수 숫자 제외' 규칙을 LOT 에는 적용하지 않음), 공백·줄바꿈 제거, 영문 대문자 통일, 최대 32자, `(1O)`/`[10]`·숫자 속 O/I/L 등 OCR 오인식 보정. LOT 로 읽힌 토큰은 제품 코드 제안에서 제외해 `productCode` 와 섞지 않는다.
+  - **GTIN·GS1 파싱(`GtinParser`·`Gs1Parser`)**: GS1 `(01)`·14자리 GTIN·EAN-13/UPC-A(앞자리 0 정규화) 추출과 mod-10 체크디짓 검증, `(17)` YYMMDD → `yyyy-MM-dd`(EXP), `(10)` LOT 해석(괄호 HRI·괄호 없는 DataMatrix/GS1-128·GS FNC1 구분자 지원).
+  - **회사 판정(`CompanyClassifier`, 순수 Kotlin)**: 지원 회사 `Alcon`, `Acuvue(J&J)`, `CooperVision`, `Bausch+Lomb`, `인터로조(클라렌)`, `기타`, `미확인`. ① 내장 GTIN **전체 정확 일치** → ② OCR 브랜드/제품 라인(ACUVUE·OASYS·MOIST·VITA·MyDay·BIOFINITY·PROCLEAR·AIR OPTIX·TOTAL30·PRECISION7·BAUSCH·BIO TRUE·CLAREN 등) → ③ `미확인` 순서만 따른다. 박스 색상·디자인·외형·GTIN 접두사 추측 금지. 자동 판정은 UI 에 `추천` 배지를 붙이고, 저장 다이얼로그·사진 상세에서 사용자가 직접 선택·수정할 수 있다(`companyReason=manual`).
+  - **바코드 인식(`MlKitBarcodeReader`, 오프라인 번들)**: `com.google.mlkit:barcode-scanning:17.3.0` 의 APK 내장 모델(`assets/mlkit_barcode_models/*.tflite`, `libbarhopper_v3.so`)로 DataMatrix·EAN-13·UPC-A·Code128 를 읽는다. 바코드에서 LOT 를 읽으면 OCR LOT 보다 우선하고 `lotSource=barcode` 로 저장하며 UI 에 `✓ 바코드로 읽음` 배지를 표시한다. `BarcodeScanner`·`Bitmap` 은 취소·예외와 무관하게 `NonCancellable` 대기 뒤 `close()`/`recycle()` 한다.
+  - **회사별 필터·LOT 검색·동시 검색**: 파일링 화면에 `전체 / Alcon / Acuvue / CooperVision / Bausch+Lomb / 인터로조 / 미확인`(기타는 저장 사진이 있을 때) 회사 필터와 회사별 저장 개수 칩을 추가했다. 검색칸은 LOT·제품 코드 부분 일치(`2550550`, `L007MG`, `4999382`)를 지원하고 회사 필터와 동시 조합 검색이 된다. 그리드 타일에는 `[CooperVision]`, `LOT 255055017000120929`, 수량 `×N` 을 바로 표시하고 기존 제품 코드 배지도 유지한다.
+  - **같은 GTIN+LOT 수량 관리(`PlaceQuantityTest`)**: 같은 GTIN+같은 LOT 기록을 다시 등록하거나 파일링하면 새 행을 만들지 않고 기존 기록의 `quantity` 를 +1 한다(뮤텍스로 직렬화). LOT 가 다르거나 GTIN 이 다르거나 없으면 절대 합치지 않고 별도 기록으로 유지한다.
+  - **사진 상세 LOT 카드**: 회사(추천/직접 선택 배지)·제품·GTIN·LOT(큰 모노스페이스)·EXP·수량을 강조 표시하고 `수정` 다이얼로그에서 직접 고칠 수 있다.
+  - **검증**: 단위 테스트 20파일 138개(`LotParserTest`·`GtinParserTest`·`CompanyClassifierTest`·`LabelRecognizerTest`·`PlaceQuantityTest`·`WorkCamDatabaseMigrationTest` 등) 전부 통과, `lintDebug` 0 errors, debug/release APK 빌드 성공, 병합 매니페스트에 `INTERNET` 없음·`CAMERA` 외 새 위험 권한 없음, `arm64-v8a` 단독·모든 `.so` 16KB 정렬(`zipalign -c -P 16`) 확인. `versionCode=6`, `versionName=0.2.0`.
 - **0.1.4** (`versionCode 5`) — **온디바이스 한국어 OCR 자동 폴더 분류 추천**:
   - **폴더별 자동 분류 키워드 & 안경원 예시 프리셋(영문 중심)**: `folders.keywords` 컬럼 추가(Room v2→v3 `Migration(2, 3)` — `folders` 테이블 재생성으로 기존 폴더·사진 데이터 보존). 폴더 추가/수정 다이얼로그(`FolderNameDialog`·피커의 새 폴더)에서 쉼표로 구분한 키워드를 입력·수정할 수 있다. 실무에서 가장 많이 찍는 렌즈(안경렌즈 봉투·콘택트 박스)를 맨 앞에 두고 영문 브랜드·품명·규격·굴절률 키워드를 가장 촘촘하게 담아 첫 설치·업데이트 때 기본 폴더와 충돌 없이 **안경원 실무 예시 프리셋**을 한 번만 시드한다 — `렌즈·봉투`(굴절률 1.56·1.60·1.67·1.74, 도수/규격 SPH·CYL·AX·AXIS·ADD·PD·EP·BC·DIA·PRISM, 브랜드/라인업 ZEISS·HOYA·ESSILOR·NIKON·CHEMI·TOKAI·SEIKO·RODENSTOCK·NULUX·VARILUX·CLEARVIEW·TRANSITIONS·SENSITY·ACUVUE·ALCON·COOPER·BIOFINITY·OASYS·B&L, 렌즈·누진·변색·단초점·굴절률·콘택트·난시), `안경테`(RB, TF, GG, PR, OO, OAKLEY, RAY-BAN, TOM FORD, GUCCI, LINDBERG, SILHOUETTE, TITANIUM, FRAME, MADE IN, CE, 테, 프레임, 메탈, 뿔테), `영수증·서류`(TAX, VAT, INVOICE, RECEIPT, ORDER, TOTAL, CARD, 영수증, 거래명세서, 합계, 부가세, 사업자). 모두 일반 폴더라 자유롭게 수정·삭제·키워드 추가가 가능하고, 같은 이름의 폴더가 있으면 건드리지 않는다.
   - **한국어 OCR 기반 폴더 추천**: ML Kit `com.google.mlkit:text-recognition-korean:16.0.1`(한글+라틴 내장 모델, 기존 라틴 단독 의존성 대체 — 에셋 중복 충돌 방지)로 사진 글자를 읽고, 순수 Kotlin `FolderAutoClassifier` 가 각 폴더 키워드와 비교(대소문자·공백 무시, 한글 조사 부분 매칭, 영문 단어/접두사(4자+)/부분(5자+) 일치·구두점 변형 무시, 키워드 길이+매칭 수 점수)해 최고 점수 폴더와 일치 키워드를 돌려준다. `TextRecognizer`·`Bitmap` 은 취소·예외와 무관하게 `NonCancellable` 대기 뒤 `close()`/`recycle()`.
@@ -122,7 +132,7 @@
 - `CAMERA` — 촬영(첫 화면에서 요청).
 - `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) — Android 9 이하에서 갤러리 저장 시에만 조건부 요청.
 - WorkManager 라이브러리가 합쳐 넣는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`ACCESS_NETWORK_STATE` 는 주기 정리 초기화·재예약에 필요해 유지하고, 쓰지 않는 `FOREGROUND_SERVICE` 는 매니페스트에서 `tools:node="remove"` 로 걷어냈다.
-- 제품 코드·폴더 자동 분류 OCR 용 `com.google.mlkit:text-recognition-korean:16.0.1`(한글+라틴 모델 내장)은 **온디바이스** 인식이라 인터넷이 필요 없다. 라이브러리가 합쳐 넣는 `android.permission.INTERNET` 도 매니페스트에서 `tools:node="remove"` 로 걷어내 병합 매니페스트에 남지 않는다(위험 권한 추가 0건). 기존 라틴 단독 `text-recognition` 은 같은 에셋이 겹치지 않도록 한국어 패키지로 대체했다.
+- 제품 코드·폴더 자동 분류 OCR 용 `com.google.mlkit:text-recognition-korean:16.0.1`(한글+라틴 모델 내장)과 LOT·GTIN 바코드용 `com.google.mlkit:barcode-scanning:17.3.0`(오프라인 번들 모델 `assets/mlkit_barcode_models/*.tflite`·`libbarhopper_v3.so` 포함)은 모두 **온디바이스** 인식이라 인터넷이 필요 없다. 라이브러리가 합쳐 넣는 `android.permission.INTERNET` 도 매니페스트에서 `tools:node="remove"` 로 걷어내 병합 매니페스트에 남지 않는다(위험 권한 추가 0건). 기존 라틴 단독 `text-recognition` 은 같은 에셋이 겹치지 않도록 한국어 패키지로 대체했다.
 - 그 외 권한 없음(인터넷·연락처·위치·알림 없음). 공유는 `FileProvider` 읽기 권한 부여만 사용.
 
 ## 프로젝트 구조
@@ -132,6 +142,10 @@ app/src/main/java/com/kkabi/workcam/
 ├─ WorkCamApplication.kt / AppGraph.kt   # 앱 초기화, WorkManager 등록, 수동 DI
 ├─ MainActivity.kt                       # Compose 진입점
 ├─ domain/                               # 순수 계산(Android 의존 없음)
+│  ├─ LotParser.kt                       # LOT OCR 후보 추출·정리·OCR 오인식 보정·검색 일치
+│  ├─ GtinParser.kt / Gs1Parser.kt       # GTIN-14 체크디짓·EAN-13/UPC-A 정규화, GS1 (01)/(17)/(10) 해석
+│  ├─ CompanyClassifier.kt               # GTIN 전체 일치 → OCR 브랜드 → 미확인 회사 판정·GTIN 사전
+│  ├─ LabelRecognizer.kt                 # OCR+바코드 통합(바코드 LOT 우선)·제품 코드/LOT 분리
 │  ├─ ExpiryPolicy.kt                    # 7일 만료·D-n·유예 24시간 규칙 + 파일링(만기 없음) 제외 가드
 │  ├─ FilingPolicy.kt                    # 파일링 폴더 이름 검증·기본 폴더 보호·삭제 확인 문구·자동 분류 문구
 │  ├─ FolderAutoClassifier.kt            # 순수 Kotlin 폴더 자동 분류(키워드 파싱/검증·매칭·점수 1순위)
@@ -142,14 +156,16 @@ app/src/main/java/com/kkabi/workcam/
 │  ├─ CaptureSessionPolicy.kt            # 연속 촬영 묶음 누적·제거·DB 필터·공유 ID·배지 문구
 │  ├─ CompressionOption.kt               # 해상도·화질 옵션, 축소 크기·inSampleSize
 │  ├─ PhotoNaming.kt / Formatters.kt     # 파일 이름·날짜·용량 표기
-├─ data/                                 # Room v3
-│  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED/FILED, folderId·productCode)
+├─ data/                                 # Room v4
+│  ├─ PhotoEntity.kt (PENDING/TEMP/EXPIRED/FILED, folderId·productCode·lot·gtin·productExpiry·company·quantity·lotSource·companyReason·productName)
 │  ├─ FilingFolderEntity.kt (folders, keywords)
-│  ├─ PhotoDao.kt / FilingFolderDao.kt / WorkCamDatabase.kt (Migration 1→2·2→3·새 DB 프리셋 시드)
-│  └─ PhotoRepository.kt                 # 등록·만료 스캔(파일링 제외)·연장·삭제·전체 삭제·갤러리·파일링/폴더(키워드)·제품 코드
+│  ├─ PhotoDao.kt / FilingFolderDao.kt / WorkCamDatabase.kt (Migration 1→2·2→3·3→4·새 DB 프리셋 시드)
+│  └─ PhotoRepository.kt                 # 등록·만료 스캔·파일링/폴더·제품 코드·LOT 기록 저장·GTIN+LOT 수량 합치기
 ├─ ocr/
 │  ├─ ProductCodeOcr.kt                  # OCR 계약(원문 텍스트+제품 코드 후보)
-│  └─ MlKitProductCodeOcr.kt             # ML Kit text-recognition-korean 온디바이스(한글+라틴 내장 모델)
+│  ├─ MlKitProductCodeOcr.kt             # ML Kit text-recognition-korean 온디바이스(한글+라틴 내장 모델)
+│  ├─ BarcodeReader.kt                   # 바코드 계약(원문+포맷)
+│  └─ MlKitBarcodeReader.kt              # ML Kit barcode-scanning 오프라인 번들(DataMatrix·EAN-13·UPC-A·Code128)
 ├─ storage/
 │  ├─ PhotoStore.kt                      # filesDir/workcam, 썸네일, raw 캐시 (`PhotoFiles` 계약)
 │  ├─ ImageCompressor.kt                 # EXIF 회전 보정 + 압축 + 썸네일
@@ -161,11 +177,11 @@ app/src/main/java/com/kkabi/workcam/
 ├─ settings/SettingsStore.kt
 ├─ work/                                 # ExpiryCleanupWorker, ExpiryWorkScheduler
 └─ ui/                                   # WorkCamViewModel, WorkCamApp, theme, components, screens
-   ├─ components/                        # PhotoImage · ProductCodeUi(배지·입력·OCR 제안) · FolderDialogs(폴더 저장/이동+추천·이름+키워드)
+   ├─ components/                        # PhotoImage · ProductCodeUi · LotUi(LOT 카드·회사 선택·LOT 배지) · FolderDialogs(폴더 저장/이동+추천+회사 선택)
    ├─ screens/CameraScreen.kt            # 실행 즉시 카메라·연속 촬영·빠른 분류 카드(LazyRow·📁 추천: [폴더명] 원탭·📁 폴더 저장)
    ├─ screens/VaultScreen.kt             # 임시 보관(7일): 공간 탭·배너·필터·다중 선택(폴더로)·선택 정리·전체 삭제
-   ├─ screens/FilingScreen.kt            # 파일링(폴더): 폴더 관리(키워드)·제품 코드 배지 그리드·코드 검색·다중 선택(이동)
-   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장·이동/연장/삭제 + 제품 코드·자동 분류 추천 카드
+   ├─ screens/FilingScreen.kt            # 파일링(폴더): 회사 필터 칩(개수)·폴더 관리·LOT/제품 코드 검색·LOT/회사 배지 그리드
+   ├─ screens/PhotoDetailScreen.kt       # 상세: 공유/갤러리/폴더 저장·이동/연장/삭제 + LOT 기록 카드·수정 다이얼로그·제품 코드·자동 분류 추천
    └─ screens/SettingsScreen.kt          # 압축 옵션·만료·파일링·제품 코드 안내·통계
 ```
 
@@ -180,7 +196,7 @@ app/src/main/java/com/kkabi/workcam/
 ./gradlew assembleRelease        # release APK (keystore.properties 있으면 고정 서명, 없으면 debug 서명 폴백)
 ```
 
-단위 테스트(`app/src/test/...`, 15파일 95개):
+단위 테스트(`app/src/test/...`, 20파일 138개):
 
 - `ExpiryPolicyTest` — 7일 만료·D-n 올림·D-1 판정·+7일 연장·24시간 유예 후 자동 삭제 시점 + **파일링(`folderId!=null`)·만기 없음(`expiresAt=null`) 사진은 만료·삭제 대상이 아님** 검증
 - `FilingPolicyTest` — 폴더 이름 정리·검증(빈 값·길이·중복), 기본 폴더 삭제 금지, 폴더 삭제 확인 문구·건수·안내 메시지
@@ -188,7 +204,12 @@ app/src/main/java/com/kkabi/workcam/
 - `FolderAutoClassifierTest` — 키워드 파싱·정규화·검증(쉼표/세미콜론/줄바꿈·중복 제거·길이 제한), 한글 조사/공백 무시, 영문 대소문자·구두점 변형 무시(`RAY-BAN`=`RAYBAN`=`ray ban`, `B&L`=`BL`), 영문 단어/접두사(4자+)/부분(5자+) 일치와 짧은 약어 오매칭 방지(`RB` 는 `RB5154` 만, `BURBERRY`·`PRODUCT`·`ACETATE`·`ADDRESS` 제외), 점수/매칭 수 동점 처리, 여러 장 텍스트 합산, 영문 중심 안경원 예시 프리셋 3종 분류
 - `PhotoRepositoryFolderKeywordsTest` — 폴더 추가·수정 시 키워드 정리·검증·저장, null 인자는 기존 키워드 유지, 저장된 키워드가 자동 분류 추천에 쓰이는지 검증
 - `SelectionPolicyTest` — 필터·검색 변경 시 보이지 않는 선택 ID 제거, 전체 선택/해제, 보이는 선택만 일괄 작업 대상
-- `WorkCamDatabaseMigrationTest` — 실제 SQLite(테스트 전용 sqlite-jdbc)로 `MIGRATION_2_3` 실행: 기존 폴더·사진(임시보관·파일링·제품 코드) 보존, `keywords TEXT NOT NULL` 컬럼, 프리셋 비충돌 시드·중복 방지, AUTOINCREMENT 연속, v1→v2→v3 연쇄 마이그레이션, 시드 멱등성 검증
+- `LotParserTest` — 숫자 LOT(14~20자리·순수 숫자 포함), 영문+숫자 LOT(`L007MGZ2HM`), `(10)`·`LOT`·`LOT(10)`·`로트` 표기, 줄바꿈·공백 제거, OCR 오인식 보정, 최대 32자, 부분 일치 검색(`LOT=2550550`), GTIN `(01)` 값 제외
+- `GtinParserTest` — 실제 GTIN 3건, EAN-13/UPC-A 정규화, 체크디짓 거부, `(01)` 추출, GS1 HRI·DataMatrix 원문·FNC1, `(17)` YYMMDD → `yyyy-MM-dd`(2033-01-31)·일 00·유효기한 OCR 표기
+- `CompanyClassifierTest` — GTIN 전체 정확 일치 → OCR 브랜드 → 미확인 우선순위, 접두사 오분류 금지(`0019009`·`00190090000000`), 지원 5개 회사 브랜드 키워드, 단어 경계(`VITAMIN` 오매칭 금지), 수동 선택/manual 사유
+- `LabelRecognizerTest` — 실제 테스트 데이터 3건(CooperVision MyDay / Acuvue / 미확인), 바코드 LOT 의 OCR LOT 우선(`25505501700012092B` vs `255055017000120929`), EAN-13 바코드 GTIN, 제품 코드/LOT 분리
+- `PlaceQuantityTest` — 같은 GTIN+LOT 수량 +1(새 행 없음·중복 파일 정리), 재인식 시 중복 증가 없음, 다른 LOT·다른 GTIN·GTIN 없음은 별도 기록, 파일링 중복 합치기, 수동 회사 선택·수동 LOT 수정
+- `WorkCamDatabaseMigrationTest` — 실제 SQLite(테스트 전용 sqlite-jdbc)로 `MIGRATION_2_3`·`MIGRATION_3_4`(LOT 컬럼 8개·quantity 기본 1·기존 사진/폴더/productCode 보존)과 v1→v2→v3→v4 연쇄 마이그레이션, 프리셋 비충돌 시드·시드 멱등성 검증
 - `DeleteAllPolicyTest` — 임시보관 전체 삭제 대상이 `PENDING`/`TEMP`/`EXPIRED` 이며 **파일링(`FILED`·`folderId!=null`)은 제외**, 0장 비활성, 건수 명시 확인 문구
 - `CaptureSessionPolicyTest` — 연속 촬영 묶음 누적(중복 방지·촬영 순서)·일부/전체 정리 시 제거·보관함 DB 에서 사라진 ID 자동 필터링·카드 닫기 초기화·2장 이상 `ACTION_SEND_MULTIPLE` 다중 공유 ID 전달·배지/버튼 문구
 - `PhotoRepositoryDeleteAllTest` — 가짜 DAO·파일 저장소로 임시보관 전체 삭제 시 DB 행·원본·썸네일 동시 정리, 빈 보관함·부분 삭제 후 전체 삭제·DB 에 없는 파일 보존 검증
@@ -211,7 +232,7 @@ keyPassword=...
 
 - 우선순위: Gradle 프로퍼티(`-PworkcamStoreFile` 등) > 환경변수(`WORKCAM_KEYSTORE_PATH` 등) > `keystore.properties`.
 - 키스토어 파일이 없거나 값이 비면 release 는 debug 서명으로 폴백해 로컬 빌드가 깨지지 않게 한다(로그 경고 출력). CI 에서는 고정 키를 넣어 서명한다.
-- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=5`, `versionName=0.1.4`).
+- 버전은 루트 `version.properties`(`versionCode`, `versionName`)가 단일 기준이다(현재 `versionCode=6`, `versionName=0.2.0`).
 
 ### CI (GitHub Actions · 고정 서명)
 
@@ -222,6 +243,7 @@ keyPassword=...
 
 ## 알려진 제한 · 다음 단계
 
-- 이번 PR 은 0.1.3 이후 0.1.4 변경(온디바이스 한국어 OCR 기반 자동 폴더 분류 추천 + 보관함 선택 정리)이며, 실기기 카메라·갤러리·공유 시트·한국어 OCR 추천 정확도·Room v1/v2→v3 마이그레이션(기존 설치 위 덮어쓰기 업데이트) 동작 확인은 `[까비]` 검수·병합 후 APK 로 진행한다.
-- 온디바이스 OCR 은 ML Kit 한국어 모델(한글+라틴·숫자 내장)을 쓴다. 사진 각도·조명·인쇄 품질에 따라 인식률이 달라질 수 있어 자동 분류 추천과 제품 코드 제안은 참고용이며, 저장 전 추천 키워드·폴더를 확인하고 키워드를 자기 매장에 맞게 수정하는 것이 좋다. OCR 처리 중에는 최근 최대 6장만 읽어 지연을 묶어 둔다.
+- 이번 PR 은 0.2.0 변경(LOT·GTIN·EXP·회사 구분·오프라인 바코드·회사/LOT 검색·수량 관리·Room v3→v4 마이그레이션)이며, 실기기에서의 바코드 인식률(DataMatrix·EAN-13·UPC-A·Code128·GS1 AI)·LOT OCR 정확도·제조 회사 추천 정확도·Room v1~v3→v4 덮어쓰기 업데이트·화면 배치는 `[까비]` 검수·병합 후 APK 로 확인이 필요하다.
+- 회사 판정은 GTIN 전체 일치와 OCR 브랜드 근거만 쓰며 자동 판정에는 `추천` 배지를 붙인다. 실제 박스 사진에서 GTIN 사전에 없는 제품은 OCR 브랜드가 없으면 `미확인` 으로 남으므로, 저장 다이얼로그나 사진 상세에서 회사를 직접 고칠 수 있다. GTIN 사전(`GtinCatalog`)은 전체 14자리가 확인된 GTIN 만 추가한다.
+- 온디바이스 OCR 은 ML Kit 한국어 모델(한글+라틴·숫자 내장)을 쓰고, 바코드는 오프라인 번들 `barcode-scanning` 모델을 쓴다. 사진 각도·조명·인쇄 품질에 따라 인식률이 달라질 수 있어 LOT·GTIN·제품 코드 제안은 참고용이며 저장 전 확인하는 것이 좋다. OCR·바코드 처리 중에는 최근 최대 6장만 읽어 지연을 묶어 둔다.
 - `[까비]` 검수·병합·서명 CI·APK 전달 → 실기기 확인 결과를 노션 안건에 `[이름]`으로 공유.

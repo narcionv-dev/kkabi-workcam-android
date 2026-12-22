@@ -178,6 +178,11 @@ dependencies {
     // (둘을 함께 넣으면 같은 에셋 경로가 겹쳐 APK 패키징이 충돌한다.)
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 
+    // 온디바이스 바코드 스캐너 — 오프라인 번들 모델(DataMatrix·EAN-13·UPC-A·Code128).
+    // `com.google.mlkit:barcode-scanning` 번들 아티팩트라 Play Services 다운로드·인터넷이 필요 없다.
+    // 매니페스트에서 합쳐 들어오는 INTERNET 권한은 tools:node="remove" 로 제거한다.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

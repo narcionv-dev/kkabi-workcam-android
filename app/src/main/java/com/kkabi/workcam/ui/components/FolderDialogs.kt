@@ -37,13 +37,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkabi.workcam.R
 import com.kkabi.workcam.data.FilingFolderEntity
+import com.kkabi.workcam.domain.CompanyClassifier
+import com.kkabi.workcam.domain.ContactLensCompany
 import com.kkabi.workcam.domain.FilingPolicy
 import com.kkabi.workcam.domain.FolderAutoClassifier
+import com.kkabi.workcam.domain.LabelRecognizer
 import com.kkabi.workcam.domain.ProductCodeParser
 import com.kkabi.workcam.ui.WorkCamViewModel
 
@@ -73,6 +78,7 @@ fun FolderPickerDialog(
     val suggestions by vm.ocrSuggestions.collectAsStateWithLifecycle()
     val loading by vm.ocrLoading.collectAsStateWithLifecycle()
     val folderSuggestion by vm.ocrFolderSuggestion.collectAsStateWithLifecycle()
+    val lotState by vm.ocrLotState.collectAsStateWithLifecycle()
 
     LaunchedEffect(photoIds) { vm.loadCodeSuggestions(photoIds) }
     DisposableEffect(Unit) { onDispose { vm.clearCodeSuggestions() } }
@@ -95,6 +101,89 @@ fun FolderPickerDialog(
                         loading = loading,
                         suggestions = suggestions
                     )
+                    val currentLotState = lotState
+                    if (currentLotState != null &&
+                        (currentLotState.lot != null || currentLotState.gtin != null ||
+                            !currentLotState.productExpiry.isNullOrBlank())
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "LOT 기록 (자동 인식)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    if (currentLotState.lotSource == LabelRecognizer.SOURCE_BARCODE) {
+                                        Text(
+                                            text = "✓ 바코드로 읽음",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
+                                    }
+                                }
+                                currentLotState.lot?.let { lot ->
+                                    Text(
+                                        text = "LOT $lot",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                val detail = buildString {
+                                    currentLotState.gtin?.let { append("GTIN $it") }
+                                    currentLotState.productExpiry?.let {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("EXP $it")
+                                    }
+                                }
+                                if (detail.isNotEmpty()) {
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (currentLotState != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "제조 회사 (추천 · 직접 선택 가능)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        val selectedCompany = ContactLensCompany.fromStorage(currentLotState.company)
+                            ?: ContactLensCompany.UNKNOWN
+                        val recommendedCompany = if (currentLotState.isRecommendedCompany) selectedCompany else null
+                        CompanySelectorRow(
+                            selected = selectedCompany,
+                            recommended = recommendedCompany,
+                            onSelect = { company -> vm.selectCompany(photoIds, company.storageValue) }
+                        )
+                        if (currentLotState.manualCompanySelected) {
+                            Text(
+                                text = "직접 선택한 회사는 '직접 선택'으로 저장됩니다.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     val suggestion = folderSuggestion
                     if (!loading && suggestion != null) {
                         Spacer(Modifier.height(8.dp))
@@ -286,6 +375,13 @@ fun FolderPickerDialog(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "제품 코드: ${normalizedCode ?: "없음"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val chosenCompany = ContactLensCompany.fromStorage(lotState?.company)
+                        ?: ContactLensCompany.UNKNOWN
+                    Text(
+                        text = "제조 회사: ${chosenCompany.storageValue}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

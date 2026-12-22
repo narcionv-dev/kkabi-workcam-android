@@ -174,6 +174,14 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(10.dp))
+        SectionCard(title = "LOT · 제조사 구분 (콘택트렌즈)") {
+            Bullet("사진에서 온디바이스 OCR 과 오프라인 번들 바코드 스캐너(DataMatrix·EAN-13·UPC-A·Code128)로 LOT·GTIN·EXP 를 읽습니다. GS1 (01) GTIN, (17) EXP, (10) LOT 를 해석하며 바코드 LOT 가 OCR 보다 우선합니다.")
+            Bullet("제조 회사는 ① 내장 GTIN 전체 일치 ② OCR 브랜드·제품 라인(ACUVUE·OASYS·MYDAY·BIOFINITY·AIR OPTIX 등) ③ 판단 불가 시 미확인 순서로 추천하며, 박스 색상·외형·GTIN 접두사로 추측하지 않습니다.")
+            Bullet("자동 판정에는 '추천' 배지가 붙고, 폴더 저장 다이얼로그나 사진 상세에서 회사를 직접 고를 수 있습니다(직접 선택은 manual 로 기록).")
+            Bullet("같은 GTIN + 같은 LOT 를 다시 등록하면 새 기록을 만들지 않고 수량(quantity)이 +1 되며, LOT 가 다르면 항상 별도 기록입니다. 제품 코드(productCode)는 LOT 와 별개로 그대로 유지됩니다.")
+        }
+
+        Spacer(Modifier.height(10.dp))
         SectionCard(title = "자동 폴더 분류 추천") {
             Bullet("사진에서 온디바이스 한국어 OCR 로 글자를 읽고, 각 폴더에 설정한 자동 분류 키워드와 비교해 가장 잘 맞는 폴더를 추천합니다(영문 대소문자·구두점 변형 무시, 단어/접두사/부분 일치).")
             Bullet("촬영 직후 빠른 분류 카드(1장·연속 촬영 N장), 폴더 저장·이동 다이얼로그, 사진 상세에서 📁 추천: [폴더명] 을 탭 1번으로 바로 저장·이동하고 OCR 제품 코드 후보도 함께 채웁니다.")
